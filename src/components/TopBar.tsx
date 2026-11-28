@@ -319,25 +319,30 @@ export const TopBar = ({
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
-          padding: '0 clamp(14px, 2.5vw, 28px)',
+          padding: '0 clamp(12px, 2.5vw, 28px)',
           marginBottom: '2px',
           width: '100%',
           boxSizing: 'border-box',
+          gap: '8px',
         }}
       >
         <h1
           style={{
-            fontSize: '1.375rem',
+            fontSize: 'clamp(1.125rem, 2.4vw, 1.375rem)',
             fontWeight: '800',
             letterSpacing: '-0.4px',
             color: theme.colors.textPrimary,
             margin: 0,
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            minWidth: 0,
           }}
         >
           Prism Music
         </h1>
 
-        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: '4px', alignItems: 'center', flexShrink: 0 }}>
           <SearchBar
             onSearch={onSearch}
             placeholder={t.search}
@@ -358,7 +363,10 @@ export const TopBar = ({
             style={{
               background: 'none',
               border: 'none',
-              padding: '8px',
+              width: '36px',
+              height: '36px',
+              padding: 0,
+              lineHeight: 0,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -366,6 +374,7 @@ export const TopBar = ({
               color: currentTab === 'settings' ? theme.colors.primary : theme.colors.textSecondary,
               borderRadius: theme.radius?.md || '10px',
               transition: 'background-color 0.15s ease, color 0.15s ease',
+              flexShrink: 0,
             }}
             title={t.settings}
             onMouseEnter={(e) => {
@@ -377,7 +386,7 @@ export const TopBar = ({
               e.currentTarget.style.color = currentTab === 'settings' ? theme.colors.primary : theme.colors.textSecondary;
             }}
           >
-            <Settings size={22} />
+            <Settings size={21} />
           </button>
         </div>
       </div>

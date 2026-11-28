@@ -611,7 +611,7 @@ export const DisplaySettings: React.FC<DisplaySettingsProps> = ({
               <div
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 200px), 1fr))',
                   gap: '14px',
                   marginTop: '6px',
                 }}

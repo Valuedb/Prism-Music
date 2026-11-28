@@ -13,6 +13,7 @@ export interface DesktopShortcutActions {
   onToggleFavoriteCurrent: () => void;
   onToggleQueue: () => void;
   onToggleFullScreen: () => void;
+  onTogglePopupView?: () => void;
   onOpenSearch: () => void;
   onOpenSettings: () => void;
   onSelectTabIndex: (index: number) => void;
@@ -159,6 +160,9 @@ export const useKeyboardShortcuts = (
       } else if (e.code === 'KeyN' && !e.shiftKey) {
         e.preventDefault();
         actionsRef.current.onNext();
+      } else if (e.code === 'KeyP' && e.shiftKey) {
+        e.preventDefault();
+        actionsRef.current.onTogglePopupView?.();
       } else if (e.code === 'KeyP' && !e.shiftKey) {
         e.preventDefault();
         actionsRef.current.onPrev();

@@ -310,7 +310,7 @@ export const Artists: React.FC<ArtistsProps> = ({
             style={{
               flex: 1,
               width: '100%',
-              padding: 'clamp(12px, 2vw, 24px) clamp(16px, 3.2vw, 36px) 116px',
+              padding: 'clamp(10px, 2vw, 24px) clamp(12px, 3vw, 36px) 108px',
               direction: isRTL ? 'rtl' : 'ltr',
               boxSizing: 'border-box',
             }}
@@ -378,7 +378,8 @@ export const Artists: React.FC<ArtistsProps> = ({
                       display: 'flex',
                       alignItems: 'center',
                       height: '36px',
-                      width: 'clamp(170px, 24vw, 220px)',
+                      width: 'min(100%, clamp(150px, 24vw, 220px))',
+                      flex: '1 1 150px',
                       backgroundColor: theme.colors.surface,
                       border: `1px solid ${theme.colors.border}`,
                       borderRadius: theme.radius.md,
@@ -593,9 +594,9 @@ export const Artists: React.FC<ArtistsProps> = ({
               <div
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fill, minmax(clamp(146px, 18vw, 178px), 1fr))',
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, clamp(130px, 20vw, 176px)), 1fr))',
                   gap: gridGap,
-                  rowGap: density === 'compact' ? '18px' : '24px',
+                  rowGap: density === 'compact' ? '16px' : '22px',
                 }}
               >
                 {filteredGroups.map((artist) => {
@@ -686,8 +687,8 @@ export const Artists: React.FC<ArtistsProps> = ({
                       <div
                         style={{
                           position: 'relative',
-                          width: 'clamp(124px, 15vw, 150px)',
-                          height: 'clamp(124px, 15vw, 150px)',
+                          width: 'clamp(106px, 20vw, 148px)',
+                          height: 'clamp(106px, 20vw, 148px)',
                           aspectRatio: '1 / 1',
                           flexShrink: 0,
                           zIndex: 1,

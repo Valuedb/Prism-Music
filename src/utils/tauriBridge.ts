@@ -73,6 +73,23 @@ interface TauriGlobal {
 
 interface TauriInternals {
   convertFileSrc?: (filePath: string, protocol?: string) => string;
+  invoke?: <T = unknown>(
+    cmd: string,
+    args?: Record<string, unknown> | Uint8Array | ArrayBuffer,
+    options?: Record<string, unknown>
+  ) => Promise<T>;
+}
+
+interface TauriGlobalWithInvoke extends TauriGlobal {
+  core?: {
+    convertFileSrc?: (filePath: string, protocol?: string) => string;
+    invoke?: TauriInternals['invoke'];
+  };
+  tauri?: {
+    convertFileSrc?: (filePath: string, protocol?: string) => string;
+    invoke?: TauriInternals['invoke'];
+  };
+  invoke?: TauriInternals['invoke'];
 }
 
 const AUDIO_EXTENSIONS = new Set([
@@ -87,9 +104,9 @@ const AUDIO_EXTENSIONS = new Set([
   'wma',
 ]);
 
-const getTauriGlobal = (): TauriGlobal | undefined => {
+const getTauriGlobal = (): TauriGlobalWithInvoke | undefined => {
   if (typeof window === 'undefined') return undefined;
-  return (window as unknown as { __TAURI__?: TauriGlobal }).__TAURI__;
+  return (window as unknown as { __TAURI__?: TauriGlobalWithInvoke }).__TAURI__;
 };
 
 const getTauriInternals = (): TauriInternals | undefined => {
@@ -97,9 +114,31 @@ const getTauriInternals = (): TauriInternals | undefined => {
   return (window as unknown as { __TAURI_INTERNALS__?: TauriInternals }).__TAURI_INTERNALS__;
 };
 
+const getTauriInvoke = (): TauriInternals['invoke'] | undefined => {
+  const internals = getTauriInternals();
+  if (typeof internals?.invoke === 'function') {
+    return internals.invoke.bind(internals);
+  }
+  const tauri = getTauriGlobal();
+  if (typeof tauri?.core?.invoke === 'function') {
+    return tauri.core.invoke.bind(tauri.core);
+  }
+  if (typeof tauri?.tauri?.invoke === 'function') {
+    return tauri.tauri.invoke.bind(tauri.tauri);
+  }
+  if (typeof tauri?.invoke === 'function') {
+    return tauri.invoke.bind(tauri);
+  }
+  return undefined;
+};
+
 export const isTauriRuntime = (): boolean =>
   typeof window !== 'undefined' &&
-  Boolean(getTauriInternals() || getTauriGlobal());
+  Boolean(
+    getTauriInternals() ||
+      getTauriGlobal() ||
+      '__TAURI_IPC__' in window
+  );
 
 export const isWindowsDesktop = (): boolean => {
   if (typeof navigator === 'undefined') return false;
@@ -153,27 +192,61 @@ const isAudioPath = (filePath: string): boolean => {
   return AUDIO_EXTENSIONS.has(ext);
 };
 
+const toUint8Array = (raw: unknown): Uint8Array | null => {
+  if (!raw) return null;
+  if (raw instanceof Uint8Array) return raw;
+  if (raw instanceof ArrayBuffer) return new Uint8Array(raw);
+  if (Array.isArray(raw)) return new Uint8Array(raw);
+  return null;
+};
+
 /**
- * در صورتی که پلاگین‌های Tauri (dialog/fs) در محیط باینری در دسترس باشند،
- * پل ارتباطی استاندارد window.desktopRuntime به‌صورت خودکار متصل می‌شود.
+ * اتصال خودکار پل دسکتاپ Tauri (هم از طریق APIهای سراسری __TAURI__ و هم از طریق __TAURI_INTERNALS__.invoke)
  */
 export const initTauriDesktopBridge = (): void => {
   if (typeof window === 'undefined' || !isTauriRuntime()) return;
   if (window.desktopRuntime?.isDesktop) return;
 
   const tauri = getTauriGlobal();
+  const invoke = getTauriInvoke();
   const dialog = tauri?.dialog;
   const fs = tauri?.fs;
-  if (!dialog?.open || (!fs?.readDir && !fs?.readFile && !fs?.readBinaryFile)) {
+  if (!dialog && !fs && !invoke) {
     return;
   }
 
+  const openDialog = async (options?: {
+    multiple?: boolean;
+    directory?: boolean;
+    title?: string;
+    filters?: TauriFileFilter[];
+  }): Promise<string | string[] | null> => {
+    if (dialog?.open) {
+      return dialog.open(options);
+    }
+    if (!invoke) return null;
+    try {
+      return await invoke<string | string[] | null>('plugin:dialog|open', {
+        options: options ?? {},
+      });
+    } catch {
+      return null;
+    }
+  };
+
   const readFileBytes = async (filePath: string): Promise<Uint8Array | null> => {
     try {
-      const data = fs.readFile
-        ? await fs.readFile(filePath)
-        : await fs.readBinaryFile?.(filePath);
-      return data ? new Uint8Array(data) : null;
+      if (fs?.readFile) {
+        return toUint8Array(await fs.readFile(filePath));
+      }
+      if (fs?.readBinaryFile) {
+        return toUint8Array(await fs.readBinaryFile(filePath));
+      }
+      if (invoke) {
+        const res = await invoke<unknown>('plugin:fs|read_file', { path: filePath });
+        return toUint8Array(res);
+      }
+      return null;
     } catch {
       return null;
     }
@@ -184,16 +257,22 @@ export const initTauriDesktopBridge = (): void => {
     bytes: Uint8Array
   ): Promise<{ ok: boolean; error?: string }> => {
     try {
-      if (typeof fs.writeFile === 'function') {
+      if (typeof fs?.writeFile === 'function') {
         await fs.writeFile(filePath, bytes);
         return { ok: true };
       }
-      if (typeof fs.writeBinaryFile === 'function') {
+      if (typeof fs?.writeBinaryFile === 'function') {
         if (fs.writeBinaryFile.length >= 2) {
           await fs.writeBinaryFile(filePath, bytes);
         } else {
           await fs.writeBinaryFile({ path: filePath, contents: bytes });
         }
+        return { ok: true };
+      }
+      if (invoke) {
+        await invoke('plugin:fs|write_file', bytes, {
+          headers: { path: encodeURIComponent(filePath) },
+        });
         return { ok: true };
       }
       return { ok: false, error: 'Tauri fs write API is not available' };
@@ -206,7 +285,9 @@ export const initTauriDesktopBridge = (): void => {
   };
 
   const canWriteFile =
-    typeof fs.writeFile === 'function' || typeof fs.writeBinaryFile === 'function';
+    typeof fs?.writeFile === 'function' ||
+    typeof fs?.writeBinaryFile === 'function' ||
+    Boolean(invoke);
 
   const writeSongTags = async (payload: WriteSongTagsPayload): Promise<WriteSongTagsResult> => {
     if (!canWriteFile) {
@@ -245,35 +326,53 @@ export const initTauriDesktopBridge = (): void => {
     return { ok: true };
   };
 
-  const scanFolder = async (folderPath: string): Promise<DesktopFolderScanResult | null> => {
-    if (!fs.readDir) return null;
+  const checkPathExists = async (targetPath: string): Promise<boolean | null> => {
     try {
-      if (fs.exists) {
-        try {
-          const exists = await fs.exists(folderPath);
-          if (!exists) {
-            return {
-              folderPath,
-              folderName: extractFileName(folderPath),
-              files: [],
-              missing: true,
-            };
-          }
-        } catch {
-          // ignore exists error and attempt readDir directly
-        }
+      if (fs?.exists) {
+        return Boolean(await fs.exists(targetPath));
+      }
+      if (invoke) {
+        return Boolean(await invoke<boolean>('plugin:fs|exists', { path: targetPath }));
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  };
+
+  const readDirectoryEntries = async (dirPath: string): Promise<TauriFsDirEntry[] | null> => {
+    try {
+      if (fs?.readDir) {
+        return await fs.readDir(dirPath);
+      }
+      if (invoke) {
+        return await invoke<TauriFsDirEntry[]>('plugin:fs|read_dir', { path: dirPath });
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  };
+
+  const scanFolder = async (folderPath: string): Promise<DesktopFolderScanResult | null> => {
+    if (!fs?.readDir && !invoke) return null;
+    try {
+      const exists = await checkPathExists(folderPath);
+      if (exists === false) {
+        return {
+          folderPath,
+          folderName: extractFileName(folderPath),
+          files: [],
+          missing: true,
+        };
       }
 
       const files: DesktopPickedFile[] = [];
       const rootName = extractFileName(folderPath);
 
       const walk = async (dirPath: string, relFolder: string) => {
-        let entries: TauriFsDirEntry[];
-        try {
-          entries = await fs.readDir!(dirPath);
-        } catch {
-          return;
-        }
+        const entries = await readDirectoryEntries(dirPath);
+        if (!entries) return;
         for (const entry of entries) {
           const name = entry.name || (entry.path ? extractFileName(entry.path) : '');
           if (!name) continue;
@@ -366,13 +465,71 @@ export const initTauriDesktopBridge = (): void => {
     }
   };
 
+  const showItemInFolder = async (filePath: string): Promise<boolean> => {
+    try {
+      if (tauri?.opener?.revealItemInDir) {
+        await tauri.opener.revealItemInDir(filePath);
+        return true;
+      }
+    } catch {
+      // try IPC fallback below
+    }
+    if (invoke) {
+      try {
+        await invoke('plugin:opener|reveal_item_in_dir', { paths: [filePath] });
+        return true;
+      } catch {
+        try {
+          await invoke('plugin:opener|reveal_item_in_dir', { path: filePath });
+          return true;
+        } catch {
+          // try parent folder fallback in caller
+        }
+      }
+    }
+    return false;
+  };
+
+  const openFolder = async (folderPath: string): Promise<boolean> => {
+    try {
+      if (tauri?.opener?.openPath) {
+        await tauri.opener.openPath(folderPath);
+        return true;
+      }
+    } catch {
+      // fallback below
+    }
+    try {
+      if (tauri?.shell?.open) {
+        await tauri.shell.open(folderPath);
+        return true;
+      }
+    } catch {
+      // fallback below
+    }
+    if (invoke) {
+      try {
+        await invoke('plugin:opener|open_path', { path: folderPath });
+        return true;
+      } catch {
+        try {
+          await invoke('plugin:shell|open', { path: folderPath });
+          return true;
+        } catch {
+          // unsupported or denied
+        }
+      }
+    }
+    return false;
+  };
+
   window.desktopRuntime = {
     platform: isWindowsDesktop() ? 'win32' : 'desktop',
     isDesktop: true,
     readFileBytes,
     writeSongTags: canWriteFile ? writeSongTags : undefined,
     pickAudioFiles: async () => {
-      const selected = await dialog.open?.({
+      const selected = await openDialog({
         multiple: true,
         directory: false,
         filters: [
@@ -390,7 +547,7 @@ export const initTauriDesktopBridge = (): void => {
       }));
     },
     pickFolderPath: async () => {
-      const selected = await dialog.open?.({
+      const selected = await openDialog({
         multiple: false,
         directory: true,
       });
@@ -401,7 +558,7 @@ export const initTauriDesktopBridge = (): void => {
       };
     },
     pickMusicFolder: async () => {
-      const selected = await dialog.open?.({
+      const selected = await openDialog({
         multiple: false,
         directory: true,
       });
@@ -441,54 +598,42 @@ export const initTauriDesktopBridge = (): void => {
           files.push({ path: p, name: extractFileName(p) });
           continue;
         }
-        if (fs.readDir) {
-          try {
-            await fs.readDir(p);
-            dirs.push(p);
-          } catch {
-            // not a readable directory
-          }
+        const entries = await readDirectoryEntries(p);
+        if (entries) {
+          dirs.push(p);
         }
       }
       return { dirs, files };
     },
-    checkPathsExist: fs.exists
-      ? async (paths: string[]) => {
-          const out: Record<string, boolean> = {};
-          await Promise.all(
-            paths.map(async (p) => {
-              try {
-                out[p] = Boolean(await fs.exists!(p));
-              } catch {
-                out[p] = true;
-              }
-            })
-          );
-          return out;
-        }
-      : undefined,
-    showItemInFolder: tauri?.opener?.revealItemInDir
-      ? async (filePath: string) => {
-          await tauri.opener!.revealItemInDir!(filePath);
-          return true;
-        }
-      : undefined,
-    openFolder: tauri?.opener?.openPath || tauri?.shell?.open
-      ? async (folderPath: string) => {
-          if (tauri?.opener?.openPath) {
-            await tauri.opener.openPath(folderPath);
-          } else {
-            await tauri?.shell?.open?.(folderPath);
-          }
-          return true;
-        }
-      : undefined,
-    getDefaultMusicFolder: tauri?.path?.audioDir
-      ? async () => {
-          const audioPath = await tauri.path!.audioDir!();
+    checkPathsExist: async (paths: string[]) => {
+      const out: Record<string, boolean> = {};
+      await Promise.all(
+        paths.map(async (p) => {
+          const exists = await checkPathExists(p);
+          out[p] = exists === null ? true : exists;
+        })
+      );
+      return out;
+    },
+    showItemInFolder,
+    openFolder,
+    getDefaultMusicFolder: async () => {
+      try {
+        if (tauri?.path?.audioDir) {
+          const audioPath = await tauri.path.audioDir();
           return audioPath ? { path: audioPath, name: extractFileName(audioPath) } : null;
         }
-      : undefined,
+        if (invoke) {
+          const audioPath = await invoke<string>('plugin:path|resolve_directory', {
+            directory: 18,
+          });
+          return audioPath ? { path: audioPath, name: extractFileName(audioPath) } : null;
+        }
+      } catch {
+        // ignore missing audioDir capability
+      }
+      return null;
+    },
     onOpenFiles: (callback) => {
       const listen = tauri?.event?.listen;
       if (!listen) return () => {};

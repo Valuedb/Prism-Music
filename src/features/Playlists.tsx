@@ -231,6 +231,7 @@ const PlaylistCard = ({
   theme,
   t,
   menuRef,
+  isActive = false,
 }: {
   playlist: Playlist;
   onOpen: () => void;
@@ -240,6 +241,7 @@ const PlaylistCard = ({
   theme: any;
   t: any;
   menuRef: (el: HTMLDivElement | null) => void;
+  isActive?: boolean;
 }) => {
   const [hovered, setHovered] = useState(false);
 
@@ -257,9 +259,15 @@ const PlaylistCard = ({
           backdropFilter: 'blur(26px) saturate(180%)',
           WebkitBackdropFilter: 'blur(26px) saturate(180%)',
           borderRadius: theme.radius.xl || '22px',
-          padding: 16,
+          padding: 'clamp(10px, 2vw, 16px)',
           cursor: 'pointer',
-          border: `1px solid ${hovered ? (theme.colors.borderLight || theme.colors.primary + '88') : theme.colors.border}`,
+          border: `1px solid ${
+            isActive
+              ? theme.colors.primary
+              : hovered
+              ? (theme.colors.borderLight || theme.colors.primary + '88')
+              : theme.colors.border
+          }`,
           boxShadow: hovered
             ? `0 16px 36px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.15), 0 0 20px ${theme.colors.glow || theme.colors.primary}33`
             : (theme.isDark
@@ -268,13 +276,16 @@ const PlaylistCard = ({
           transition: 'background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease',
         }}
       >
-        <PlaylistCover songs={playlist.songs} theme={theme} />
+        <div style={{ position: 'relative' }}>
+          <PlaylistCover songs={playlist.songs} theme={theme} />
+        </div>
         <h3
           style={{
             fontWeight: '700',
-            fontSize: '1rem',
-            color: theme.colors.textPrimary,
-            marginTop: 12,
+            fontSize: '0.9375rem',
+            color: isActive ? theme.colors.primary : theme.colors.textPrimary,
+            marginTop: 10,
+            marginBottom: 0,
             whiteSpace: 'nowrap',
             overflow: 'hidden',
             textOverflow: 'ellipsis',
@@ -282,7 +293,7 @@ const PlaylistCard = ({
         >
           {playlist.name}
         </h3>
-        <p style={{ color: theme.colors.textSecondary, fontSize: '0.8125rem', marginTop: 3 }}>
+        <p style={{ color: theme.colors.textSecondary, fontSize: '0.7813rem', marginTop: 3, marginBottom: 0 }}>
           {playlist.songs.length} {t.allSongs}
         </p>
       </div>
@@ -311,6 +322,7 @@ const PlaylistRow = ({
   theme,
   t,
   menuRef,
+  isActive = false,
 }: {
   playlist: Playlist;
   onOpen: () => void;
@@ -320,6 +332,7 @@ const PlaylistRow = ({
   theme: any;
   t: any;
   menuRef: (el: HTMLDivElement | null) => void;
+  isActive?: boolean;
 }) => {
   const [hovered, setHovered] = useState(false);
 
@@ -332,14 +345,20 @@ const PlaylistRow = ({
       style={{
         display: 'flex',
         alignItems: 'center',
-        gap: 15,
-        padding: '12px 16px',
+        gap: '12px',
+        padding: '10px 14px',
         backgroundColor: hovered
           ? (theme.colors.surfaceHover || theme.colors.surface)
           : theme.colors.surface,
         backdropFilter: 'blur(22px) saturate(170%)',
         WebkitBackdropFilter: 'blur(22px) saturate(170%)',
-        border: `1px solid ${hovered ? (theme.colors.borderLight || theme.colors.primary + '88') : theme.colors.border}`,
+        border: `1px solid ${
+          isActive
+            ? theme.colors.primary
+            : hovered
+            ? (theme.colors.borderLight || theme.colors.primary + '88')
+            : theme.colors.border
+        }`,
         borderRadius: '16px',
         cursor: 'pointer',
         boxShadow: hovered
@@ -350,7 +369,7 @@ const PlaylistRow = ({
         zIndex: menuOpen ? 50 : 1,
       }}
     >
-      <div style={{ width: 56, height: 56, flexShrink: 0 }}>
+      <div style={{ position: 'relative', width: 'clamp(46px, 8vw, 54px)', height: 'clamp(46px, 8vw, 54px)', flexShrink: 0 }}>
         <PlaylistCover songs={playlist.songs} theme={theme} />
       </div>
       <div style={{ flex: 1, minWidth: 0 }}>
@@ -358,7 +377,7 @@ const PlaylistRow = ({
           style={{
             fontWeight: 600,
             fontSize: '0.9375rem',
-            color: theme.colors.textPrimary,
+            color: isActive ? theme.colors.primary : theme.colors.textPrimary,
             whiteSpace: 'nowrap',
             overflow: 'hidden',
             textOverflow: 'ellipsis',
@@ -782,6 +801,7 @@ const SmartPlaylistCard = ({
   theme,
   t,
   language,
+  isActive = false,
 }: {
   title: string;
   count: number;
@@ -796,6 +816,7 @@ const SmartPlaylistCard = ({
   theme: any;
   t: any;
   language: 'fa' | 'en';
+  isActive?: boolean;
 }) => {
   const [hovered, setHovered] = useState(false);
   const [playHovered, setPlayHovered] = useState(false);
@@ -816,8 +837,10 @@ const SmartPlaylistCard = ({
         backdropFilter: 'blur(26px) saturate(180%)',
         WebkitBackdropFilter: 'blur(26px) saturate(180%)',
         borderRadius: theme.radius.xl || '20px',
-        border: `1px solid ${hovered ? theme.colors.primary + '88' : theme.colors.border}`,
-        padding: '16px 18px',
+        border: `1px solid ${
+          isActive ? theme.colors.primary : hovered ? theme.colors.primary + '88' : theme.colors.border
+        }`,
+        padding: 'clamp(12px, 2vw, 16px) clamp(14px, 2.2vw, 18px)',
         display: 'flex',
         flexDirection: 'column',
         gap: '12px',
@@ -831,7 +854,7 @@ const SmartPlaylistCard = ({
           ? '0 6px 20px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.06)'
           : '0 4px 14px rgba(0, 0, 0, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.7)',
         boxSizing: 'border-box',
-        minHeight: '132px',
+        minHeight: '124px',
       }}
     >
       <div
@@ -864,7 +887,7 @@ const SmartPlaylistCard = ({
                 margin: 0,
                 fontSize: '0.9063rem',
                 fontWeight: 700,
-                color: theme.colors.textPrimary,
+                color: isActive ? theme.colors.primary : theme.colors.textPrimary,
                 lineHeight: 1.25,
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
@@ -873,17 +896,17 @@ const SmartPlaylistCard = ({
             >
               {title}
             </h3>
-            <span
-              style={{
-                fontSize: '0.75rem',
-                color: theme.colors.textSecondary,
-                marginTop: '2px',
-                display: 'block',
-                fontVariantNumeric: 'tabular-nums',
-              }}
-            >
-              {count} {t.tracksCount || 'آهنگ'}
-            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '7px', marginTop: '2px' }}>
+              <span
+                style={{
+                  fontSize: '0.75rem',
+                  color: theme.colors.textSecondary,
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                {count} {t.tracksCount || 'آهنگ'}
+              </span>
+            </div>
           </div>
         </div>
 
@@ -1340,7 +1363,7 @@ export const Playlists = ({
             style={{
               flex: 1,
               width: '100%',
-              padding: 'clamp(12px, 2vw, 20px) clamp(16px, 3.2vw, 36px) 116px',
+              padding: 'clamp(10px, 2vw, 20px) clamp(12px, 3vw, 36px) 108px',
               overflowX: 'clip',
               boxSizing: 'border-box',
               direction: isRTL ? 'rtl' : 'ltr',
@@ -1397,6 +1420,7 @@ export const Playlists = ({
             theme={theme}
             t={t}
             language={language}
+            isActive={Boolean(currentSong && recentlyAdded.some((s) => s.id === currentSong.id))}
           />
           <SmartPlaylistCard
             title={t.mostPlayed || 'پرتکرارترین‌ها'}
@@ -1428,6 +1452,7 @@ export const Playlists = ({
             theme={theme}
             t={t}
             language={language}
+            isActive={Boolean(currentSong && mostPlayed.some((s) => s.id === currentSong.id))}
           />
           <SmartPlaylistCard
             title={t.recentlyPlayed || 'اخیراً پخش شده'}
@@ -1460,6 +1485,7 @@ export const Playlists = ({
             theme={theme}
             t={t}
             language={language}
+            isActive={Boolean(currentSong && recentlyPlayed.some((s) => s.id === currentSong.id))}
           />
           <SmartPlaylistCard
             title={t.favouriteSongs || 'آهنگ‌های محبوب'}
@@ -1492,6 +1518,7 @@ export const Playlists = ({
             theme={theme}
             t={t}
             language={language}
+            isActive={Boolean(currentSong && favouriteSongs.some((s) => s.id === currentSong.id))}
           />
         </div>
       </div>
@@ -1578,14 +1605,15 @@ export const Playlists = ({
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(clamp(155px, 18vw, 200px), 1fr))',
-            gap: 16,
+            gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, clamp(138px, 21vw, 195px)), 1fr))',
+            gap: 'clamp(10px, 2vw, 16px)',
           }}
         >
           {playlists.map((playlist) => (
             <PlaylistCard
               key={playlist.id}
               playlist={playlist}
+              isActive={Boolean(currentSong && playlist.songs.some((s) => s.id === currentSong.id))}
               onOpen={() => setActivePlaylistId(playlist.id)}
               menuOpen={activeMenuId === playlist.id}
               onToggleMenu={(e) => {
@@ -1620,6 +1648,7 @@ export const Playlists = ({
             <PlaylistRow
               key={playlist.id}
               playlist={playlist}
+              isActive={Boolean(currentSong && playlist.songs.some((s) => s.id === currentSong.id))}
               onOpen={() => setActivePlaylistId(playlist.id)}
               menuOpen={activeMenuId === playlist.id}
               onToggleMenu={(e) => {

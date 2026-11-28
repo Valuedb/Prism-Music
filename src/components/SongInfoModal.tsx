@@ -22,6 +22,7 @@ import type { Song } from '../types';
 import { CoverImage } from './CoverImage';
 import { withAlpha } from '../utils/color';
 import { isDesktopRuntime } from '../utils/desktopBridge';
+import { initTauriDesktopBridge, isTauriRuntime } from '../utils/tauriBridge';
 
 interface SongInfoModalProps {
   isOpen: boolean;
@@ -48,9 +49,14 @@ export const SongInfoModal: React.FC<SongInfoModalProps> = ({
   t,
 }) => {
   const [copiedPath, setCopiedPath] = React.useState(false);
+  const [locationNotice, setLocationNotice] = React.useState<{
+    text: string;
+    tone: 'info' | 'warning';
+  } | null>(null);
 
   useEffect(() => {
     setCopiedPath(false);
+    setLocationNotice(null);
   }, [song?.id, isOpen]);
 
   useEffect(() => {
@@ -85,16 +91,88 @@ export const SongInfoModal: React.FC<SongInfoModalProps> = ({
     window.setTimeout(() => setCopiedPath(false), 1800);
   };
 
-  const handleShowInFolder = () => {
-    if (!song?.sourcePath || !window.desktopRuntime?.showItemInFolder) return;
-    void window.desktopRuntime.showItemInFolder(song.sourcePath);
+  const handleShowInFolder = async () => {
+    if (!song?.sourcePath) {
+      setLocationNotice({
+        text:
+          t.openFileLocationMemoryNotice ||
+          'این آهنگ در حافظه داخلی برنامه ذخیره شده و مسیر مستقیمی روی هارد ندارد.',
+        tone: 'info',
+      });
+      return;
+    }
+
+    if (isTauriRuntime() && !window.desktopRuntime?.isDesktop) {
+      initTauriDesktopBridge();
+    }
+
+    const desktopApi = typeof window !== 'undefined' ? window.desktopRuntime : undefined;
+    const isBrowserHandlePath = song.sourcePath.startsWith('browser-handle://');
+    const inDesktop = isDesktopRuntime() || isTauriRuntime();
+
+    if (inDesktop && !isBrowserHandlePath) {
+      if (!song.fileMissing && desktopApi?.showItemInFolder) {
+        try {
+          const opened = await desktopApi.showItemInFolder(song.sourcePath);
+          if (opened !== false) {
+            setLocationNotice(null);
+            return;
+          }
+        } catch {
+          // fallback below
+        }
+      }
+      if (desktopApi?.openFolder) {
+        const parentDir = song.sourcePath.replace(/[\\/][^\\/]+$/, '');
+        if (parentDir && parentDir !== song.sourcePath) {
+          try {
+            const openedDir = await desktopApi.openFolder(parentDir);
+            if (openedDir !== false) {
+              setLocationNotice(null);
+              return;
+            }
+          } catch {
+            // fallback below
+          }
+        }
+      }
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(song.sourcePath).catch(() => {});
+      }
+      setLocationNotice({
+        text:
+          t.openFileLocationFailedNotice ||
+          'باز کردن مسیر فایل در سیستم انجام نشد؛ مسیر کپی شد.',
+        tone: 'warning',
+      });
+      return;
+    }
+
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(song.sourcePath).catch(() => {});
+      setCopiedPath(true);
+      window.setTimeout(() => setCopiedPath(false), 1800);
+    }
+
+    if (inDesktop && isBrowserHandlePath) {
+      setLocationNotice({
+        text:
+          t.openFileLocationVirtualPathNotice ||
+          'مسیر کپی شد. این آهنگ قبلاً با لینک مجازی مرورگر افزوده شده و مسیر مستقیم دیسک ندارد؛ برای باز کردن در سیستم، پوشه را از تب «پوشه‌ها» دوباره متصل کنید.',
+        tone: 'warning',
+      });
+      return;
+    }
+
+    setLocationNotice({
+      text:
+        t.openFileLocationBrowserNotice ||
+        'مسیر فایل کپی شد. باز کردن مستقیم پنجره فایل در سیستم‌عامل فقط در نسخه دسکتاپ امکان‌پذیر است.',
+      tone: 'info',
+    });
   };
 
-  const canRevealInFolder =
-    Boolean(song?.sourcePath) &&
-    !song?.fileMissing &&
-    isDesktopRuntime() &&
-    Boolean(window.desktopRuntime?.showItemInFolder);
+  const canRevealInFolder = Boolean(song?.sourcePath);
 
   const infoRows: Array<{
     icon: React.ComponentType<{ size?: number; style?: React.CSSProperties }>;
@@ -171,7 +249,7 @@ export const SongInfoModal: React.FC<SongInfoModalProps> = ({
               width: '100%',
               maxWidth: '440px',
               maxHeight: '88vh',
-              overflowY: 'auto',
+              overflow: 'hidden',
               border: `1px solid ${borderColor}`,
               boxShadow: theme.isDark
                 ? '0 24px 64px rgba(0, 0, 0, 0.65)'
@@ -180,7 +258,7 @@ export const SongInfoModal: React.FC<SongInfoModalProps> = ({
               boxSizing: 'border-box',
               display: 'flex',
               flexDirection: 'column',
-              gap: '16px',
+              gap: '14px',
               fontFamily: theme.fonts?.main,
               color: textPrimary,
             }}
@@ -192,6 +270,7 @@ export const SongInfoModal: React.FC<SongInfoModalProps> = ({
                 alignItems: 'center',
                 justifyContent: 'space-between',
                 gap: '12px',
+                flexShrink: 0,
               }}
             >
               <div style={{ width: '32px' }} />
@@ -231,6 +310,17 @@ export const SongInfoModal: React.FC<SongInfoModalProps> = ({
               </button>
             </div>
 
+            {/* بخش میانی اسکرول‌پذیر تا هیچ‌کدام از ردیف‌های اطلاعات برش نخورند */}
+            <div
+              style={{
+                flex: '1 1 auto',
+                minHeight: 0,
+                overflowY: 'auto',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '14px',
+              }}
+            >
             {/* کارت کاور و عنوان بالا */}
             <div
               style={{
@@ -241,6 +331,7 @@ export const SongInfoModal: React.FC<SongInfoModalProps> = ({
                 borderRadius: '18px',
                 backgroundColor: withAlpha(textPrimary, theme.isDark ? 0.05 : 0.03),
                 border: `1px solid ${borderColor}`,
+                flexShrink: 0,
               }}
             >
               <div
@@ -315,6 +406,7 @@ export const SongInfoModal: React.FC<SongInfoModalProps> = ({
                 backgroundColor: withAlpha(textPrimary, theme.isDark ? 0.045 : 0.025),
                 border: `1px solid ${borderColor}`,
                 overflow: 'hidden',
+                flexShrink: 0,
               }}
             >
               {infoRows.map((row, idx) => {
@@ -389,9 +481,9 @@ export const SongInfoModal: React.FC<SongInfoModalProps> = ({
                           {canRevealInFolder && (
                             <button
                               type="button"
-                              onClick={handleShowInFolder}
-                              title={t.showInFolderTooltip || 'نمایش در پوشه سیستم'}
-                              aria-label={t.showInFolderTooltip || 'نمایش در پوشه سیستم'}
+                              onClick={() => void handleShowInFolder()}
+                              title={t.openFileLocationLabel || t.showInFolderTooltip || 'باز کردن محل فایل'}
+                              aria-label={t.openFileLocationLabel || t.showInFolderTooltip || 'باز کردن محل فایل'}
                               style={{
                                 width: '28px',
                                 height: '28px',
@@ -455,8 +547,58 @@ export const SongInfoModal: React.FC<SongInfoModalProps> = ({
               })}
             </div>
 
+            {locationNotice && (
+              <div
+                style={{
+                  fontSize: '0.75rem',
+                  lineHeight: 1.5,
+                  color: locationNotice.tone === 'warning' ? '#ff9f0a' : textSecondary,
+                  backgroundColor: withAlpha(
+                    locationNotice.tone === 'warning' ? '#ff9f0a' : primaryColor,
+                    theme.isDark ? 0.12 : 0.08
+                  ),
+                  border: `1px solid ${withAlpha(
+                    locationNotice.tone === 'warning' ? '#ff9f0a' : primaryColor,
+                    0.28
+                  )}`,
+                  borderRadius: '12px',
+                  padding: '9px 12px',
+                  flexShrink: 0,
+                }}
+              >
+                {locationNotice.text}
+              </div>
+            )}
+            </div>
+
+            {/* دکمه باز کردن محل فایل */}
+            <button
+              type="button"
+              onClick={() => void handleShowInFolder()}
+              style={{
+                width: '100%',
+                height: '40px',
+                borderRadius: '12px',
+                border: `1px solid ${withAlpha(primaryColor, 0.32)}`,
+                backgroundColor: withAlpha(primaryColor, theme.isDark ? 0.14 : 0.09),
+                color: primaryColor,
+                fontSize: '0.8438rem',
+                fontWeight: 600,
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '8px',
+                flexShrink: 0,
+                transition: 'opacity 0.15s ease',
+              }}
+            >
+              <FolderOpen size={15} />
+              <span>{t.openFileLocationLabel || 'باز کردن محل فایل'}</span>
+            </button>
+
             {/* دکمه‌های پایین: ویرایش اطلاعات و خروج */}
-            <div style={{ display: 'flex', gap: '10px', marginTop: '2px' }}>
+            <div style={{ display: 'flex', gap: '10px', marginTop: '2px', flexShrink: 0 }}>
               <button
                 type="button"
                 onClick={onClose}

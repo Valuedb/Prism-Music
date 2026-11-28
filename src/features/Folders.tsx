@@ -28,6 +28,7 @@ import {
 import type { LibraryScanProgress, LinkedFolder, Song, Playlist } from '../types';
 import { AllSongs } from './AllSongs';
 import { CoverImage } from '../components/CoverImage';
+import { MiniEqualizer } from '../components/MiniEqualizer';
 import { extractSongsBatched, partitionDuplicateSongs } from '../utils/audioMetadata';
 import { isDesktopRuntime, normalizeDiskPath, syncDesktopFolderResult } from '../utils/desktopBridge';
 import { formatFolderBreadcrumb } from '../utils/smartLibraryScanner';
@@ -697,7 +698,7 @@ export const Folders: React.FC<FoldersProps> = ({
             style={{
               flex: 1,
               width: '100%',
-              padding: 'clamp(14px, 2.2vw, 26px) clamp(16px, 3.2vw, 36px) 116px',
+              padding: 'clamp(10px, 2vw, 24px) clamp(12px, 3vw, 36px) 108px',
               overflowX: 'clip',
               direction: isRTL ? 'rtl' : 'ltr',
               boxSizing: 'border-box',
@@ -797,7 +798,9 @@ export const Folders: React.FC<FoldersProps> = ({
                 position: 'relative',
                 display: 'flex',
                 alignItems: 'center',
-                minWidth: '175px',
+                minWidth: 0,
+                width: 'min(100%, 195px)',
+                flex: '1 1 155px',
               }}
             >
               <Search
@@ -1246,7 +1249,7 @@ export const Folders: React.FC<FoldersProps> = ({
             <div
               style={{
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(275px, 1fr))',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 245px), 1fr))',
                 gap: '10px',
               }}
             >
@@ -1605,13 +1608,14 @@ export const Folders: React.FC<FoldersProps> = ({
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(185px, 1fr))',
-            gap: '16px',
+            gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, clamp(138px, 21vw, 192px)), 1fr))',
+            gap: 'clamp(10px, 2vw, 16px)',
           }}
         >
           {filteredFolders.map((folder) => {
             const isHovered = hoveredId === folder.id;
             const isMenuOpen = activeMenuId === folder.id;
+            const isActiveFolder = Boolean(currentSong && folder.songs.some((s) => s.id === currentSong.id));
             const covers = folder.songs.slice(0, 4);
             return (
               <div
@@ -1634,9 +1638,15 @@ export const Folders: React.FC<FoldersProps> = ({
                     backdropFilter: 'blur(26px) saturate(180%)',
                     WebkitBackdropFilter: 'blur(26px) saturate(180%)',
                     borderRadius: theme.radius.xl || '22px',
-                    padding: '16px',
+                    padding: 'clamp(10px, 2vw, 16px)',
                     cursor: 'pointer',
-                    border: `1px solid ${isHovered ? (theme.colors.borderLight || theme.colors.primary + '88') : theme.colors.border}`,
+                    border: `1px solid ${
+                      isActiveFolder
+                        ? theme.colors.primary
+                        : isHovered
+                        ? (theme.colors.borderLight || theme.colors.primary + '88')
+                        : theme.colors.border
+                    }`,
                     boxShadow: isHovered
                       ? `0 16px 36px rgba(0, 0, 0, 0.32), 0 0 20px ${theme.colors.glow || theme.colors.primary}28`
                       : (theme.isDark ? '0 8px 24px rgba(0, 0, 0, 0.22)' : '0 4px 14px rgba(0, 0, 0, 0.05)'),
@@ -1679,6 +1689,31 @@ export const Folders: React.FC<FoldersProps> = ({
                           />
                         ))}
                       </>
+                    )}
+
+                    {isActiveFolder && (
+                      <div
+                        style={{
+                          position: 'absolute',
+                          bottom: '8px',
+                          insetInlineStart: '8px',
+                          width: '30px',
+                          height: '30px',
+                          borderRadius: '50%',
+                          backgroundColor: 'rgba(0, 0, 0, 0.68)',
+                          backdropFilter: 'blur(8px)',
+                          WebkitBackdropFilter: 'blur(8px)',
+                          border: '1px solid rgba(255, 255, 255, 0.22)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          pointerEvents: 'none',
+                          boxShadow: '0 2px 8px rgba(0,0,0,0.35)',
+                          zIndex: 2,
+                        }}
+                      >
+                        <MiniEqualizer active={isPlaying} color="#ffffff" size="sm" />
+                      </div>
                     )}
 
                     {folder.songs.length > 0 && (
@@ -1726,14 +1761,14 @@ export const Folders: React.FC<FoldersProps> = ({
                       : formatFolderBreadcrumb(folder.name);
                     return (
                       <>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '12px' }} title={folder.name}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '10px' }} title={folder.name}>
                           <Folder size={15} color={theme.colors.primary} style={{ flexShrink: 0 }} />
                           <h3
                             style={{
                               margin: 0,
                               fontWeight: 700,
                               fontSize: '0.9375rem',
-                              color: theme.colors.textPrimary,
+                              color: isActiveFolder ? theme.colors.primary : theme.colors.textPrimary,
                               whiteSpace: 'nowrap',
                               overflow: 'hidden',
                               textOverflow: 'ellipsis',
@@ -1807,6 +1842,7 @@ export const Folders: React.FC<FoldersProps> = ({
           {filteredFolders.map((folder) => {
             const isHovered = hoveredId === folder.id;
             const isMenuOpen = activeMenuId === folder.id;
+            const isActiveFolder = Boolean(currentSong && folder.songs.some((s) => s.id === currentSong.id));
             return (
               <div
                 key={folder.id}
@@ -1821,12 +1857,12 @@ export const Folders: React.FC<FoldersProps> = ({
                 style={{
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '14px',
-                  padding: '10px 16px',
+                  gap: '12px',
+                  padding: '10px 14px',
                   backgroundColor: isHovered ? hoverBg : theme.colors.surface,
                   backdropFilter: 'blur(22px) saturate(170%)',
                   WebkitBackdropFilter: 'blur(22px) saturate(170%)',
-                  border: `1px solid ${theme.colors.border}`,
+                  border: `1px solid ${isActiveFolder ? theme.colors.primary : theme.colors.border}`,
                   borderRadius: '16px',
                   cursor: 'pointer',
                   position: 'relative',
@@ -1846,7 +1882,11 @@ export const Folders: React.FC<FoldersProps> = ({
                     flexShrink: 0,
                   }}
                 >
-                  <Folder size={22} />
+                  {isActiveFolder ? (
+                    <MiniEqualizer active={isPlaying} color={theme.colors.primary} size="sm" />
+                  ) : (
+                    <Folder size={22} />
+                  )}
                 </div>
                 {(() => {
                   const crumb = folder.isUncategorized
@@ -1858,7 +1898,7 @@ export const Folders: React.FC<FoldersProps> = ({
                         style={{
                           fontSize: '0.9375rem',
                           fontWeight: 700,
-                          color: theme.colors.textPrimary,
+                          color: isActiveFolder ? theme.colors.primary : theme.colors.textPrimary,
                           whiteSpace: 'nowrap',
                           overflow: 'hidden',
                           textOverflow: 'ellipsis',

@@ -8,7 +8,6 @@ import {
   Search,
   GripVertical,
   ListMusic,
-  Volume2,
   BookmarkPlus,
   Check,
   CheckSquare,
@@ -1628,11 +1627,7 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
                         }}
                       >
                         {isCurrent ? (
-                          isPlaying ? (
-                            <MiniEqualizer active={true} color={primaryColor} size="sm" />
-                          ) : (
-                            <Volume2 size={15} style={{ color: primaryColor }} />
-                          )
+                          <MiniEqualizer active={isPlaying} color={primaryColor} size="sm" />
                         ) : (
                           <span
                             style={{

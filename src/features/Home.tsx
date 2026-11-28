@@ -127,14 +127,9 @@ export const Home: React.FC<HomeProps> = ({
   const [containerWidth, setContainerWidth] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth : 1280
   );
-  const [viewportWidth, setViewportWidth] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth : 1280
-  );
-  const isSmallPhone = viewportWidth < 460 && containerWidth < 460;
-  const isMobile = viewportWidth < 768 && containerWidth < 620;
-  const isTablet = !isMobile && containerWidth < 880;
+  const isSmallPhone = containerWidth < 430;
+  const isMobile = containerWidth < 600;
   const isDesktop = containerWidth >= 880;
-  const isWideDesktop = containerWidth >= 1060;
   const [pickSeed, setPickSeed] = useState(0);
   const [sleepMenuOpen, setSleepMenuOpen] = useState(false);
   const [nowTs, setNowTs] = useState(() => Date.now());
@@ -174,12 +169,11 @@ export const Home: React.FC<HomeProps> = ({
 
   useEffect(() => {
     const el = rootContainerRef.current;
-    const syncWindowWidth = () => {
-      setViewportWidth(window.innerWidth);
+    const syncWidth = () => {
       const next = el?.clientWidth || window.innerWidth;
       if (next > 0) setContainerWidth(next);
     };
-    syncWindowWidth();
+    syncWidth();
 
     let observer: ResizeObserver | null = null;
     if (el && typeof ResizeObserver !== 'undefined') {
@@ -192,10 +186,10 @@ export const Home: React.FC<HomeProps> = ({
       observer.observe(el);
     }
 
-    window.addEventListener('resize', syncWindowWidth);
+    window.addEventListener('resize', syncWidth);
     return () => {
       observer?.disconnect();
-      window.removeEventListener('resize', syncWindowWidth);
+      window.removeEventListener('resize', syncWidth);
     };
   }, []);
 
@@ -593,9 +587,9 @@ export const Home: React.FC<HomeProps> = ({
         backgroundColor: theme.colors.surface,
         backdropFilter: 'blur(24px) saturate(170%)',
         WebkitBackdropFilter: 'blur(24px) saturate(170%)',
-        borderRadius: theme.radius.xl || '20px',
+        borderRadius: theme.radius.xl || '18px',
         border: `1px solid ${theme.colors.border}`,
-        padding: isMobile ? '14px 14px' : '18px 20px',
+        padding: isMobile ? '12px 14px' : '16px 18px',
         display: 'flex',
         flexDirection: 'column',
         minWidth: 0,
@@ -606,7 +600,7 @@ export const Home: React.FC<HomeProps> = ({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          marginBottom: '14px',
+          marginBottom: '10px',
         }}
       >
         <h2
@@ -809,9 +803,9 @@ export const Home: React.FC<HomeProps> = ({
         backgroundColor: theme.colors.surface,
         backdropFilter: 'blur(24px) saturate(170%)',
         WebkitBackdropFilter: 'blur(24px) saturate(170%)',
-        borderRadius: theme.radius.xl || '20px',
+        borderRadius: theme.radius.xl || '18px',
         border: `1px solid ${theme.colors.border}`,
-        padding: isMobile ? '14px 14px' : '18px 20px',
+        padding: isMobile ? '12px 14px' : '16px 18px',
         display: 'flex',
         flexDirection: 'column',
         minWidth: 0,
@@ -822,7 +816,7 @@ export const Home: React.FC<HomeProps> = ({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          marginBottom: '14px',
+          marginBottom: '10px',
         }}
       >
         <h2
@@ -1176,26 +1170,28 @@ export const Home: React.FC<HomeProps> = ({
         }}
         style={{
           width: isMobile ? '100%' : 'auto',
+          height: isMobile ? '34px' : '36px',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          gap: '7px',
-          padding: isMobile ? '9px 12px' : '9px 14px',
-          borderRadius: '13px',
+          gap: '6px',
+          padding: isMobile ? '0 11px' : '0 13px',
+          borderRadius: '11px',
           border: `1px solid ${isSleepActive ? theme.colors.primary : theme.colors.border}`,
           backgroundColor: isSleepActive
             ? withAlpha(theme.colors.primary, 0.15)
             : withAlpha(theme.colors.primary, theme.isDark ? 0.1 : 0.07),
           color: isSleepActive ? theme.colors.primary : theme.colors.textPrimary,
-          fontSize: '0.8438rem',
+          fontSize: '0.8125rem',
           fontWeight: 600,
           cursor: 'pointer',
           fontVariantNumeric: 'tabular-nums',
           transition: 'background-color 0.15s ease, border-color 0.15s ease',
           whiteSpace: 'nowrap',
+          boxSizing: 'border-box',
         }}
       >
-        <Moon size={15} />
+        <Moon size={14} />
         <span>{sleepButtonLabel}</span>
       </motion.button>
     </div>
@@ -1645,9 +1641,9 @@ export const Home: React.FC<HomeProps> = ({
                       theme.isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)'
                     }
                     style={{
-                      width: isDesktop ? '98px' : '82px',
-                      height: isDesktop ? '98px' : '82px',
-                      borderRadius: '18px',
+                      width: isSmallPhone ? '62px' : isDesktop ? '92px' : '74px',
+                      height: isSmallPhone ? '62px' : isDesktop ? '92px' : '74px',
+                      borderRadius: '16px',
                       objectFit: 'cover',
                       flexShrink: 0,
                       border: `1px solid ${theme.colors.border}`,
@@ -1810,7 +1806,7 @@ export const Home: React.FC<HomeProps> = ({
           </motion.div>
         ) : (
           /* ================================================================
-           * نوع ۲: ویجت مدرن Now Playing + دسترسی سریع و آرتیست‌ها در بالا + آمار عمودی در پایین
+           * نوع ۲: ویجت فشرده و مدرن Now Playing + دسترسی سریع و آرتیست‌ها + آمار عمودی
            * ================================================================ */
           <motion.div
             key="home-layout-widget"
@@ -1819,382 +1815,224 @@ export const Home: React.FC<HomeProps> = ({
             exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -8 }}
             transition={{ duration: 0.22, ease: MOTION_EASE }}
           >
-            {/* ردیف ۱: ویجت مدرن در یک سمت + کنترل‌های سریع، دسترسی سریع و آرتیست‌های برتر در سمت دیگر */}
-            <div
+            {/* کارت یکپارچه و کم‌جا برای ادامه گوش دادن + کنترل‌های سریع + اکولایزر زنده */}
+            <motion.div
+              {...sectionAnim(0)}
+              onContextMenu={(e) => {
+                if (heroSong) {
+                  openHomeContextMenu(e, {
+                    kind: 'song',
+                    song: heroSong,
+                    list: songs,
+                    isHero: true,
+                  });
+                }
+              }}
               style={{
-                display: 'grid',
-                gridTemplateColumns: isDesktop
-                  ? isWideDesktop
-                    ? 'minmax(275px, 315px) 1fr'
-                    : 'minmax(248px, 280px) 1fr'
-                  : '1fr',
-                gap: isMobile ? '12px' : '16px',
-                marginBottom: isMobile ? '18px' : '26px',
-                alignItems: 'stretch',
+                position: 'relative',
+                minWidth: 0,
+                borderRadius: theme.radius.xl || '20px',
+                border: `1px solid ${theme.colors.border}`,
+                backgroundColor: theme.colors.surface,
+                backdropFilter: 'blur(28px) saturate(180%)',
+                WebkitBackdropFilter: 'blur(28px) saturate(180%)',
+                boxShadow: theme.isDark
+                  ? '0 12px 32px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.08)'
+                  : '0 8px 24px rgba(0, 0, 0, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.88)',
+                padding: isMobile ? '12px 14px' : '16px 20px',
+                marginBottom: isMobile ? '14px' : '18px',
+                overflow: 'hidden',
+                boxSizing: 'border-box',
               }}
             >
-              {/* ستون ۱: ویجت Now Playing + دکمه پویانمایی‌شده + اکولایزر زنده */}
-              <motion.div
-                {...sectionAnim(0)}
-                onContextMenu={(e) => {
-                  if (heroSong) {
-                    openHomeContextMenu(e, {
-                      kind: 'song',
-                      song: heroSong,
-                      list: songs,
-                      isHero: true,
-                    });
-                  }
-                }}
-                style={{
-                  position: 'relative',
-                  minWidth: 0,
-                  borderRadius: theme.radius.xl || '26px',
-                  border: `1px solid ${theme.colors.border}`,
-                  backgroundColor: theme.colors.surface,
-                  backdropFilter: 'blur(30px) saturate(185%)',
-                  WebkitBackdropFilter: 'blur(30px) saturate(185%)',
-                  boxShadow: theme.isDark
-                    ? '0 16px 40px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.09)'
-                    : '0 10px 28px rgba(0, 0, 0, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.9)',
-                  padding: isMobile ? '18px 14px 16px' : '22px 20px 20px',
-                  overflow: 'hidden',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  textAlign: 'center',
-                  boxSizing: 'border-box',
-                }}
-              >
-                {heroSong?.cover && (
+              {heroSong?.cover && (
+                <div
+                  aria-hidden="true"
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    pointerEvents: 'none',
+                    zIndex: 0,
+                  }}
+                >
                   <div
-                    aria-hidden="true"
+                    style={{
+                      position: 'absolute',
+                      inset: '-24px',
+                      backgroundImage: `url(${heroSong.cover})`,
+                      backgroundSize: 'cover',
+                      backgroundPosition: 'center',
+                      filter: 'blur(32px) saturate(160%)',
+                      opacity: theme.isDark ? 0.3 : 0.18,
+                      transform: 'scale(1.1)',
+                    }}
+                  />
+                  <div
                     style={{
                       position: 'absolute',
                       inset: 0,
-                      pointerEvents: 'none',
-                      zIndex: 0,
+                      background: theme.isDark
+                        ? `linear-gradient(120deg, ${withAlpha(theme.colors.surfaceSolid, 0.68)} 0%, ${withAlpha(theme.colors.surfaceSolid, 0.9)} 100%)`
+                        : `linear-gradient(120deg, ${withAlpha(theme.colors.surfaceSolid, 0.74)} 0%, ${withAlpha(theme.colors.surfaceSolid, 0.92)} 100%)`,
                     }}
-                  >
-                    <div
-                      style={{
-                        position: 'absolute',
-                        inset: '-28px',
-                        backgroundImage: `url(${heroSong.cover})`,
-                        backgroundSize: 'cover',
-                        backgroundPosition: 'center',
-                        filter: 'blur(36px) saturate(165%)',
-                        opacity: theme.isDark ? 0.36 : 0.22,
-                        transform: 'scale(1.12)',
-                      }}
-                    />
-                    <div
-                      style={{
-                        position: 'absolute',
-                        inset: 0,
-                        background: theme.isDark
-                          ? `linear-gradient(180deg, ${withAlpha(theme.colors.surfaceSolid, 0.62)} 0%, ${withAlpha(theme.colors.surfaceSolid, 0.88)} 100%)`
-                          : `linear-gradient(180deg, ${withAlpha(theme.colors.surfaceSolid, 0.72)} 0%, ${withAlpha(theme.colors.surfaceSolid, 0.9)} 100%)`,
-                      }}
-                    />
-                  </div>
-                )}
-
-                <div
-                  style={{
-                    position: 'relative',
-                    zIndex: 1,
-                    width: '100%',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                  }}
-                >
-                  <div
-                    role={heroSong ? 'button' : undefined}
-                    tabIndex={heroSong ? 0 : undefined}
-                    onClick={handleHeroOpenFullScreen}
-                    onKeyDown={(e) => {
-                      if (heroSong && (e.key === 'Enter' || e.key === ' ')) {
-                        e.preventDefault();
-                        handleHeroOpenFullScreen();
-                      }
-                    }}
-                    onMouseEnter={() => heroSong && setHoveredHeroSong(true)}
-                    onMouseLeave={() => setHoveredHeroSong(false)}
-                    style={{
-                      cursor: heroSong ? 'pointer' : 'default',
-                      outline: 'none',
-                      width: '100%',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      alignItems: 'center',
-                    }}
-                  >
-                    <motion.div
-                      animate={
-                        reduceMotion
-                          ? undefined
-                          : { scale: isHeroPlaying ? 1 : 0.96 }
-                      }
-                      transition={{ type: 'spring', stiffness: 320, damping: 26 }}
-                    >
-                      <CoverImage
-                        src={heroSong?.cover}
-                        alt={heroSong?.name || ''}
-                        iconSize={40}
-                        iconColor={theme.colors.textSecondary}
-                        fallbackBg={
-                          theme.isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)'
-                        }
-                        style={{
-                          width: isSmallPhone ? '96px' : isDesktop ? '128px' : '112px',
-                          height: isSmallPhone ? '96px' : isDesktop ? '128px' : '112px',
-                          borderRadius: '20px',
-                          objectFit: 'cover',
-                          display: 'block',
-                          border: `1px solid ${theme.colors.border}`,
-                          boxShadow: isHeroPlaying
-                            ? `0 16px 36px ${withAlpha(theme.colors.primary, 0.28)}`
-                            : '0 12px 26px rgba(0, 0, 0, 0.26)',
-                          transition: 'box-shadow 0.28s ease',
-                        }}
-                      />
-                    </motion.div>
-
-                    <div
-                      style={{
-                        marginTop: '14px',
-                        fontSize: '0.6563rem',
-                        fontWeight: 700,
-                        letterSpacing: isRTL ? '0' : '1.4px',
-                        textTransform: 'uppercase',
-                        color: isHeroPlaying ? theme.colors.primary : theme.colors.textSecondary,
-                        transition: 'color 0.2s ease',
-                      }}
-                    >
-                      {isHeroPlaying
-                        ? t.nowPlaying || 'NOW PLAYING'
-                        : t.continueListening || 'CONTINUE LISTENING'}
-                    </div>
-
-                    <div
-                      style={{
-                        marginTop: '4px',
-                        width: '100%',
-                        maxWidth: isMobile ? '100%' : '260px',
-                        minWidth: 0,
-                        overflow: 'hidden',
-                        display: 'flex',
-                        justifyContent: 'center',
-                      }}
-                    >
-                      <MarqueeText
-                        text={heroSong ? heroSong.name : t.noSongSelected || 'آهنگی انتخاب نشده'}
-                        gapPx={28}
-                        speedPxPerSec={28}
-                        style={{
-                          fontSize: '1.1563rem',
-                          fontWeight: 800,
-                          color: hoveredHeroSong ? theme.colors.primary : theme.colors.textPrimary,
-                          lineHeight: 1.28,
-                          transition: 'color 0.15s ease',
-                          textAlign: 'center',
-                        }}
-                      />
-                    </div>
-
-                    <div
-                      style={{
-                        marginTop: '3px',
-                        width: '100%',
-                        maxWidth: isMobile ? '100%' : '240px',
-                        minWidth: 0,
-                        overflow: 'hidden',
-                        display: 'flex',
-                        justifyContent: 'center',
-                      }}
-                    >
-                      <MarqueeText
-                        text={
-                          heroSong
-                            ? heroSong.artist
-                            : t.noSongs || 'هنوز آهنگی اضافه نشده است.'
-                        }
-                        gapPx={24}
-                        speedPxPerSec={24}
-                        style={{
-                          fontSize: '0.8438rem',
-                          fontWeight: 500,
-                          color: theme.colors.textSecondary,
-                          textAlign: 'center',
-                        }}
-                      />
-                    </div>
-                  </div>
-
-                  {/* دکمه کپسولی پخش/توقف با انیمیشن تغییر وضعیت */}
-                  <motion.button
-                    type="button"
-                    onClick={handleHeroPrimaryAction}
-                    disabled={!heroSong}
-                    whileHover={reduceMotion || !heroSong ? undefined : { opacity: 0.9 }}
-                    whileTap={reduceMotion || !heroSong ? undefined : { scale: 0.94 }}
-                    transition={{ duration: 0.14 }}
-                    style={{
-                      marginTop: '14px',
-                      minWidth: '108px',
-                      height: '36px',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      padding: '0 22px',
-                      borderRadius: '999px',
-                      border: `1px solid ${
-                        isHeroPlaying
-                          ? withAlpha(theme.colors.primary, 0.45)
-                          : withAlpha(theme.colors.textPrimary, theme.isDark ? 0.14 : 0.1)
-                      }`,
-                      backgroundColor: isHeroPlaying
-                        ? theme.colors.primary
-                        : theme.isDark
-                        ? 'rgba(255, 255, 255, 0.16)'
-                        : 'rgba(60, 60, 67, 0.1)',
-                      color: isHeroPlaying ? onPrimaryColor : theme.colors.textPrimary,
-                      boxShadow: isHeroPlaying
-                        ? `0 8px 22px ${withAlpha(theme.colors.primary, 0.38)}`
-                        : 'none',
-                      fontSize: '0.8438rem',
-                      fontWeight: 700,
-                      cursor: heroSong ? 'pointer' : 'not-allowed',
-                      opacity: heroSong ? 1 : 0.45,
-                      transition:
-                        'background-color 0.24s cubic-bezier(0.22, 1, 0.36, 1), color 0.2s ease, border-color 0.22s ease, box-shadow 0.24s ease',
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                    }}
-                  >
-                    <AnimatePresence mode="wait" initial={false}>
-                      <motion.span
-                        key={isHeroPlaying ? 'widget-pause' : 'widget-play'}
-                        initial={reduceMotion ? false : { opacity: 0, scale: 0.72, y: 4 }}
-                        animate={{ opacity: 1, scale: 1, y: 0 }}
-                        exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.72, y: -4 }}
-                        transition={{ duration: 0.16, ease: MOTION_EASE }}
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          gap: '7px',
-                        }}
-                      >
-                        {isHeroPlaying ? (
-                          <Pause size={14} fill={onPrimaryColor} />
-                        ) : (
-                          <Play size={14} fill={theme.colors.textPrimary} />
-                        )}
-                        <span>
-                          {isHeroPlaying
-                            ? t.pausePlayback || t.pause || (isRTL ? 'توقف' : 'Pause')
-                            : t.resumePlayback || t.play || (isRTL ? 'پخش' : 'Play')}
-                        </span>
-                      </motion.span>
-                    </AnimatePresence>
-                  </motion.button>
-
-                  {/* اکولایزر گرافیکی متقارن زنده (کنترل کامل از طریق rAF بدون تداخل style.transform ری‌اکت) */}
-                  <div
-                    aria-hidden="true"
-                    style={{
-                      marginTop: '14px',
-                      height: '40px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: '5px',
-                      opacity: isHeroPlaying ? 1 : 0.55,
-                      transition: 'opacity 0.24s ease',
-                    }}
-                  >
-                    {WAVE_ACTIVE_ENVELOPE.map((_, idx) => (
-                      <div
-                        key={idx}
-                        ref={(el) => {
-                          waveBarsRef.current[idx] = el;
-                        }}
-                        style={{
-                          width: '4.5px',
-                          height: '38px',
-                          borderRadius: '999px',
-                          backgroundColor: isHeroPlaying
-                            ? theme.colors.primary
-                            : theme.colors.textSecondary,
-                          boxShadow: isHeroPlaying
-                            ? `0 0 8px ${withAlpha(theme.colors.primary, 0.32)}`
-                            : 'none',
-                          transformOrigin: 'center',
-                          willChange: 'transform',
-                          transition: isHeroPlaying
-                            ? 'background-color 0.2s ease'
-                            : 'transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease',
-                        }}
-                      />
-                    ))}
-                  </div>
+                  />
                 </div>
-              </motion.div>
+              )}
 
-              {/* ستون ۲: نوار کنترل‌های سریع + دسترسی سریع و آرتیست‌های برتر در بالا */}
               <div
                 style={{
+                  position: 'relative',
+                  zIndex: 1,
                   display: 'flex',
-                  flexDirection: 'column',
-                  gap: '14px',
-                  minWidth: 0,
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: isMobile ? '12px' : '16px',
                 }}
               >
-                {/* نوار کنترل‌های سریع */}
-                <motion.div
-                  {...sectionAnim(0.03)}
+                {/* بخش کاور و مشخصات آهنگ جاری */}
+                <div
+                  role={heroSong ? 'button' : undefined}
+                  tabIndex={heroSong ? 0 : undefined}
+                  onClick={handleHeroOpenFullScreen}
+                  onKeyDown={(e) => {
+                    if (heroSong && (e.key === 'Enter' || e.key === ' ')) {
+                      e.preventDefault();
+                      handleHeroOpenFullScreen();
+                    }
+                  }}
+                  onMouseEnter={() => heroSong && setHoveredHeroSong(true)}
+                  onMouseLeave={() => setHoveredHeroSong(false)}
                   style={{
-                    backgroundColor: theme.colors.surface,
-                    backdropFilter: 'blur(26px) saturate(180%)',
-                    WebkitBackdropFilter: 'blur(26px) saturate(180%)',
-                    borderRadius: theme.radius.xl || '22px',
-                    border: `1px solid ${theme.colors.border}`,
-                    padding: isMobile ? '13px 14px' : '15px 18px',
                     display: 'flex',
-                    flexWrap: 'wrap',
                     alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: isMobile ? '10px' : '12px',
-                    boxShadow: theme.isDark
-                      ? '0 10px 28px rgba(0, 0, 0, 0.24)'
-                      : '0 6px 20px rgba(0, 0, 0, 0.045)',
+                    gap: isSmallPhone ? '11px' : '14px',
+                    flex: isMobile ? '1 1 100%' : '1 1 260px',
+                    minWidth: 0,
+                    cursor: heroSong ? 'pointer' : 'default',
+                    outline: 'none',
                   }}
                 >
-                  <div style={{ minWidth: 0, flex: isMobile ? '1 1 100%' : '1 1 170px' }}>
+                  <motion.div
+                    animate={
+                      reduceMotion
+                        ? undefined
+                        : { scale: isHeroPlaying ? 1 : 0.96 }
+                    }
+                    transition={{ type: 'spring', stiffness: 320, damping: 26 }}
+                    style={{ flexShrink: 0 }}
+                  >
+                    <CoverImage
+                      src={heroSong?.cover}
+                      alt={heroSong?.name || ''}
+                      iconSize={isSmallPhone ? 24 : 30}
+                      iconColor={theme.colors.textSecondary}
+                      fallbackBg={
+                        theme.isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)'
+                      }
+                      style={{
+                        width: isSmallPhone ? '56px' : isDesktop ? '74px' : '64px',
+                        height: isSmallPhone ? '56px' : isDesktop ? '74px' : '64px',
+                        borderRadius: isSmallPhone ? '13px' : '16px',
+                        objectFit: 'cover',
+                        display: 'block',
+                        border: `1px solid ${theme.colors.border}`,
+                        boxShadow: isHeroPlaying
+                          ? `0 10px 24px ${withAlpha(theme.colors.primary, 0.28)}`
+                          : '0 8px 18px rgba(0, 0, 0, 0.22)',
+                        transition: 'box-shadow 0.28s ease',
+                      }}
+                    />
+                  </motion.div>
+
+                  <div style={{ minWidth: 0, flex: 1 }}>
                     <div
                       style={{
-                        fontSize: '0.75rem',
-                        fontWeight: 700,
-                        color: theme.colors.primary,
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '8px',
+                        minWidth: 0,
                       }}
                     >
-                      {t.continueListening || 'ادامه گوش دادن'}
+                      <span
+                        style={{
+                          fontSize: '0.6875rem',
+                          fontWeight: 700,
+                          letterSpacing: isRTL ? '0' : '1px',
+                          textTransform: 'uppercase',
+                          color: isHeroPlaying ? theme.colors.primary : theme.colors.textSecondary,
+                          transition: 'color 0.2s ease',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {isHeroPlaying
+                          ? t.nowPlaying || 'NOW PLAYING'
+                          : t.continueListening || 'CONTINUE LISTENING'}
+                      </span>
+
+                      {/* اکولایزر گرافیکی زنده فشرده کنار برچسب وضعیت */}
+                      <div
+                        aria-hidden="true"
+                        style={{
+                          height: '14px',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '2.5px',
+                          opacity: isHeroPlaying ? 1 : 0.45,
+                          transition: 'opacity 0.24s ease',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {WAVE_ACTIVE_ENVELOPE.map((_, idx) => (
+                          <div
+                            key={idx}
+                            ref={(el) => {
+                              waveBarsRef.current[idx] = el;
+                            }}
+                            style={{
+                              width: '2.5px',
+                              height: '13px',
+                              borderRadius: '999px',
+                              backgroundColor: isHeroPlaying
+                                ? theme.colors.primary
+                                : theme.colors.textSecondary,
+                              transformOrigin: 'center',
+                              willChange: 'transform',
+                              transition: isHeroPlaying
+                                ? 'background-color 0.2s ease'
+                                : 'transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease',
+                            }}
+                          />
+                        ))}
+                      </div>
                     </div>
+
+                    <div style={{ marginTop: '3px', minWidth: 0 }}>
+                      <MarqueeText
+                        text={heroSong ? heroSong.name : t.noSongSelected || 'آهنگی انتخاب نشده'}
+                        gapPx={24}
+                        speedPxPerSec={28}
+                        style={{
+                          fontSize: isSmallPhone ? '1rem' : 'clamp(1.0625rem, 1.9vw, 1.25rem)',
+                          fontWeight: 800,
+                          color: hoveredHeroSong ? theme.colors.primary : theme.colors.textPrimary,
+                          lineHeight: 1.25,
+                          transition: 'color 0.15s ease',
+                        }}
+                      />
+                    </div>
+
                     <div
                       style={{
                         marginTop: '3px',
-                        fontSize: '0.875rem',
-                        fontWeight: 600,
-                        color: theme.colors.textPrimary,
+                        fontSize: '0.8125rem',
+                        color: theme.colors.textSecondary,
+                        fontVariantNumeric: 'tabular-nums',
                         ...getBidiTruncateStyle(
                           heroSong
                             ? heroSong.album?.trim()
-                              ? `${heroSong.album} · ${formatTrackDuration(heroSong.duration)}`
-                              : formatTrackDuration(heroSong.duration)
+                              ? `${heroSong.artist} · ${heroSong.album} · ${formatTrackDuration(heroSong.duration)}`
+                              : `${heroSong.artist} · ${formatTrackDuration(heroSong.duration)}`
                             : t.noSongs || 'هنوز آهنگی اضافه نشده است.',
                           isRTL
                         ),
@@ -2202,106 +2040,171 @@ export const Home: React.FC<HomeProps> = ({
                     >
                       {heroSong
                         ? heroSong.album?.trim()
-                          ? `${heroSong.album} · ${formatTrackDuration(heroSong.duration)}`
-                          : formatTrackDuration(heroSong.duration)
+                          ? `${heroSong.artist} · ${heroSong.album} · ${formatTrackDuration(heroSong.duration)}`
+                          : `${heroSong.artist} · ${formatTrackDuration(heroSong.duration)}`
                         : t.noSongs || 'هنوز آهنگی اضافه نشده است.'}
                     </div>
                   </div>
+                </div>
 
-                  <div
+                {/* نوار دکمه‌های کنترل سریع هم‌ارتفاع و تراز‌شده */}
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: '8px',
+                    width: isMobile ? '100%' : 'auto',
+                  }}
+                >
+                  <motion.button
+                    type="button"
+                    onClick={handleHeroPrimaryAction}
+                    disabled={!heroSong}
+                    whileHover={reduceMotion || !heroSong ? undefined : { opacity: 0.9 }}
+                    whileTap={reduceMotion || !heroSong ? undefined : { scale: 0.95 }}
+                    transition={{ duration: 0.14 }}
                     style={{
-                      display: 'flex',
+                      flex: isMobile ? '1 1 auto' : undefined,
+                      height: isMobile ? '34px' : '36px',
+                      display: 'inline-flex',
                       alignItems: 'center',
-                      flexWrap: 'wrap',
-                      gap: '8px',
-                      width: isMobile ? '100%' : 'auto',
+                      justifyContent: 'center',
+                      padding: isMobile ? '0 12px' : '0 15px',
+                      borderRadius: '11px',
+                      border: `1px solid ${
+                        isHeroPlaying
+                          ? withAlpha(theme.colors.primary, 0.45)
+                          : withAlpha(theme.colors.primary, 0.35)
+                      }`,
+                      backgroundColor: theme.colors.primary,
+                      color: onPrimaryColor,
+                      boxShadow: `0 6px 16px ${withAlpha(theme.colors.primary, 0.32)}`,
+                      fontSize: '0.8125rem',
+                      fontWeight: 700,
+                      cursor: heroSong ? 'pointer' : 'not-allowed',
+                      opacity: heroSong ? 1 : 0.45,
+                      whiteSpace: 'nowrap',
+                      boxSizing: 'border-box',
                     }}
                   >
-                    {heroSong && (
-                      <motion.button
-                        type="button"
-                        whileHover={reduceMotion ? undefined : { opacity: 0.9 }}
-                        whileTap={reduceMotion ? undefined : { scale: 0.95 }}
-                        onClick={handleHeroOpenFullScreen}
+                    <AnimatePresence mode="wait" initial={false}>
+                      <motion.span
+                        key={isHeroPlaying ? 'widget-pause' : 'widget-play'}
+                        initial={reduceMotion ? false : { opacity: 0, scale: 0.78 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.78 }}
+                        transition={{ duration: 0.14 }}
                         style={{
-                          flex: isMobile ? '1 1 auto' : undefined,
                           display: 'inline-flex',
                           alignItems: 'center',
                           justifyContent: 'center',
-                          gap: '7px',
-                          padding: isMobile ? '9px 12px' : '9px 15px',
-                          borderRadius: '13px',
-                          border: 'none',
-                          backgroundColor: theme.colors.primary,
-                          color: onPrimaryColor,
-                          fontSize: '0.8438rem',
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                          whiteSpace: 'nowrap',
-                          boxShadow: `0 6px 16px ${withAlpha(theme.colors.primary, 0.35)}`,
+                          gap: '6px',
                         }}
                       >
-                        <Maximize2 size={14} />
-                        <span>{t.fullPlayerLabel || (isRTL ? 'پخش تمام‌صفحه' : 'Full Player')}</span>
-                      </motion.button>
-                    )}
+                        {isHeroPlaying ? (
+                          <Pause size={14} fill={onPrimaryColor} />
+                        ) : (
+                          <Play size={14} fill={onPrimaryColor} />
+                        )}
+                        <span>
+                          {isHeroPlaying
+                            ? t.pausePlayback || t.pause || (isRTL ? 'توقف' : 'Pause')
+                            : t.resumePlayback || t.play || (isRTL ? 'ادامه پخش' : 'Resume')}
+                        </span>
+                      </motion.span>
+                    </AnimatePresence>
+                  </motion.button>
 
+                  {heroSong && (
                     <motion.button
                       type="button"
-                      whileHover={reduceMotion || songs.length === 0 ? undefined : { opacity: 0.88 }}
-                      whileTap={reduceMotion || songs.length === 0 ? undefined : { scale: 0.95 }}
-                      onClick={onShuffleAll}
-                      disabled={songs.length === 0}
+                      whileHover={reduceMotion ? undefined : { opacity: 0.88 }}
+                      whileTap={reduceMotion ? undefined : { scale: 0.95 }}
+                      onClick={handleHeroOpenFullScreen}
                       style={{
                         flex: isMobile ? '1 1 auto' : undefined,
-                        display: 'flex',
+                        height: isMobile ? '34px' : '36px',
+                        display: 'inline-flex',
                         alignItems: 'center',
                         justifyContent: 'center',
-                        gap: '7px',
-                        padding: isMobile ? '9px 12px' : '9px 15px',
-                        borderRadius: '13px',
+                        gap: '6px',
+                        padding: isMobile ? '0 11px' : '0 13px',
+                        borderRadius: '11px',
                         border: `1px solid ${theme.colors.border}`,
                         backgroundColor: withAlpha(
                           theme.colors.primary,
-                          theme.isDark ? 0.1 : 0.07
+                          theme.isDark ? 0.12 : 0.08
                         ),
                         color: theme.colors.textPrimary,
-                        fontSize: '0.8438rem',
+                        fontSize: '0.8125rem',
                         fontWeight: 600,
-                        cursor: songs.length > 0 ? 'pointer' : 'not-allowed',
-                        opacity: songs.length > 0 ? 1 : 0.5,
+                        cursor: 'pointer',
                         whiteSpace: 'nowrap',
+                        boxSizing: 'border-box',
                       }}
                     >
-                      <Shuffle size={15} />
-                      <span>{t.shuffleAll || 'پخش تصادفی همه'}</span>
+                      <Maximize2 size={14} />
+                      <span>{t.fullPlayerLabel || (isRTL ? 'پخش تمام‌صفحه' : 'Full Player')}</span>
                     </motion.button>
+                  )}
 
-                    {renderSleepTimerButton()}
-                  </div>
-                </motion.div>
+                  <motion.button
+                    type="button"
+                    whileHover={reduceMotion || songs.length === 0 ? undefined : { opacity: 0.88 }}
+                    whileTap={reduceMotion || songs.length === 0 ? undefined : { scale: 0.95 }}
+                    onClick={onShuffleAll}
+                    disabled={songs.length === 0}
+                    style={{
+                      flex: isMobile ? '1 1 auto' : undefined,
+                      height: isMobile ? '34px' : '36px',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '6px',
+                      padding: isMobile ? '0 11px' : '0 13px',
+                      borderRadius: '11px',
+                      border: `1px solid ${theme.colors.border}`,
+                      backgroundColor: withAlpha(
+                        theme.colors.primary,
+                        theme.isDark ? 0.1 : 0.07
+                      ),
+                      color: theme.colors.textPrimary,
+                      fontSize: '0.8125rem',
+                      fontWeight: 600,
+                      cursor: songs.length > 0 ? 'pointer' : 'not-allowed',
+                      opacity: songs.length > 0 ? 1 : 0.5,
+                      whiteSpace: 'nowrap',
+                      boxSizing: 'border-box',
+                    }}
+                  >
+                    <Shuffle size={14} />
+                    <span>{t.shuffleAll || 'پخش تصادفی همه'}</span>
+                  </motion.button>
 
-                {/* دسترسی سریع به پلی‌لیست‌ها + آرتیست‌های برتر در بالای صفحه در کنار ویجت */}
-                <div
-                  style={{
-                    flex: 1,
-                    display: 'grid',
-                    gridTemplateColumns:
-                      isWideDesktop || isTablet ? 'repeat(2, minmax(0, 1fr))' : '1fr',
-                    gap: isMobile ? '12px' : '14px',
-                    alignItems: 'stretch',
-                  }}
-                >
-                  {renderQuickAccessCard()}
-                  {renderTopArtistsCard()}
+                  {renderSleepTimerButton()}
                 </div>
               </div>
+            </motion.div>
+
+            {/* ردیف ۲: دسترسی سریع و آرتیست‌های برتر متناسب با عرض کانتینر بدون کشیدگی اضافه */}
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: isMobile ? '1fr' : 'repeat(2, minmax(0, 1fr))',
+                gap: isMobile ? '10px' : '14px',
+                marginBottom: isMobile ? '16px' : '22px',
+                alignItems: 'start',
+              }}
+            >
+              {renderQuickAccessCard()}
+              {renderTopArtistsCard()}
             </div>
 
-            {/* ردیف ۲: انتخاب سریع (Quick Picks) */}
+            {/* ردیف ۳: انتخاب سریع (Quick Picks) */}
             {renderQuickPicksSection()}
 
-            {/* ردیف ۳: آمار کتابخانه به‌صورت لیست عمودی در پایین صفحه */}
+            {/* ردیف ۴: آمار کتابخانه به‌صورت لیست عمودی در پایین صفحه */}
             {renderVerticalStatsList()}
           </motion.div>
         )}

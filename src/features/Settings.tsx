@@ -1555,6 +1555,7 @@ export const Settings = ({
                 <SettingsRow theme={theme} title={t.shortcutFavorite || 'افزودن / حذف از محبوب‌ها'} trailing={<KbdBadge theme={theme}>L</KbdBadge>} />
                 <SettingsRow theme={theme} title={t.shortcutQueue || 'باز / بسته کردن صف پخش'} trailing={<KbdBadge theme={theme}>Q</KbdBadge>} />
                 <SettingsRow theme={theme} title={t.shortcutFullscreen || 'پخش‌کننده تمام‌صفحه'} trailing={<KbdBadge theme={theme}>F</KbdBadge>} />
+                <SettingsRow theme={theme} title={t.shortcutPopupView || 'پخش‌کننده شناور (پاپ‌آپ ویو)'} trailing={<KbdBadge theme={theme}>Shift + P</KbdBadge>} />
                 <SettingsRow theme={theme} title={t.shortcutSearch || 'باز کردن جستجوی هوشمند'} trailing={<KbdBadge theme={theme}>Ctrl + K / F / /</KbdBadge>} />
                 <SettingsRow theme={theme} title={t.shortcutSettings || 'باز کردن تنظیمات'} trailing={<KbdBadge theme={theme}>Ctrl + ,</KbdBadge>} />
                 <SettingsRow theme={theme} isLast title={t.shortcutTabs || 'جابه‌جایی مستقیم بین تب‌ها'} trailing={<KbdBadge theme={theme}>Alt + 1..6</KbdBadge>} />

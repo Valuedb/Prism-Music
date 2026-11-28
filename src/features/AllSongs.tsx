@@ -1218,8 +1218,8 @@ export const AllSongs = ({
                         alignItems: 'center',
                         justifyContent: 'center',
                         pointerEvents: 'none',
-                        background: 'transparent',
-                        filter: 'drop-shadow(0 1px 3px rgba(0, 0, 0, 0.85))',
+                        backgroundColor: 'rgba(0, 0, 0, 0.44)',
+                        borderRadius: '10px',
                       }}
                     >
                       <MiniEqualizer active={isTrackPlaying} color="#ffffff" size="md" />
@@ -1656,7 +1656,7 @@ const styles = {
     width: '100%',
     boxSizing: 'border-box' as const,
     padding:
-      'clamp(12px, 2vw, 24px) clamp(16px, 3.2vw, 36px) 116px',
+      'clamp(10px, 2vw, 24px) clamp(12px, 3vw, 36px) 108px',
     overflowX: 'clip' as const,
   },
   headerActions: {

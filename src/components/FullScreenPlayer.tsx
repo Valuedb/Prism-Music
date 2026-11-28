@@ -13,6 +13,7 @@ import {
   Settings,
   Trash2,
   Plus,
+  PictureInPicture2,
 } from 'lucide-react';
 import type { ArtworkStyle, Playlist, RepeatMode, Song, VisualizerStyle } from '../types';
 import { withAlpha } from '../utils/color';
@@ -22,6 +23,7 @@ import { SongInfoModal } from './SongInfoModal';
 import { EditSongModal } from './EditSongModal';
 import { ConfirmDialog } from './SettingsPrimitives';
 import { ProgressScrubber } from './ProgressScrubber';
+import { VolumeIcon, VolumeScrubber } from './VolumeScrubber';
 import { audioEffects } from '../player/audioEffects';
 
 interface LyricLine {
@@ -99,6 +101,7 @@ interface FullScreenPlayerProps {
   onUpdateSong?: (updatedSong: Song) => void;
   onDeleteSong?: (id: string) => void;
   onOpenSettings?: () => void;
+  onOpenPopupView?: () => void;
   confirmBeforeDelete?: boolean;
   liveVisualizer?: boolean;
   artworkStyle?: ArtworkStyle;
@@ -278,6 +281,7 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = memo(({
   onUpdateSong,
   onDeleteSong,
   onOpenSettings,
+  onOpenPopupView,
   confirmBeforeDelete = true,
   liveVisualizer = true,
   artworkStyle = 'classic',
@@ -290,7 +294,6 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = memo(({
   const [showLyrics, setShowLyrics] = useState(false);
   const [isEditingLyrics, setIsEditingLyrics] = useState(false);
   const [lyricsDraft, setLyricsDraft] = useState('');
-  const [isHoveringVolume, setIsHoveringVolume] = useState(false);
   const [isHeartPopping, setIsHeartPopping] = useState(false);
   const heartTimerRef = useRef<number | null>(null);
 
@@ -316,7 +319,7 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = memo(({
   }, []);
   const [coverError, setCoverError] = useState(false);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const [hoveredMenuItem, setHoveredMenuItem] = useState<'info' | 'playlist' | 'settings' | 'delete' | null>(null);
+  const [hoveredMenuItem, setHoveredMenuItem] = useState<'info' | 'playlist' | 'popup' | 'settings' | 'delete' | null>(null);
   const [isInfoModalOpen, setIsInfoModalOpen] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isPlaylistModalOpen, setIsPlaylistModalOpen] = useState(false);
@@ -485,8 +488,6 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = memo(({
   ]);
 
   if (typeof document === 'undefined') return null;
-
-  const volumePercent = Math.max(0, Math.min(100, volume * 100));
 
   const primaryColor = theme?.colors?.primary || '#0a84ff';
   const songTitleColor = '#ffffff';
@@ -737,6 +738,30 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = memo(({
                 </span>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', zIndex: 2 }}>
+                  {onOpenPopupView && (
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.9 }}
+                      whileHover={{ opacity: 0.84 }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenPopupView();
+                      }}
+                      title={`${t.popupView || 'پاپ‌آپ ویو'} (Shift+P)`}
+                      aria-label={t.popupView || 'Pop-up View'}
+                      style={{
+                        ...btnStyle,
+                        width: '38px',
+                        height: '38px',
+                        borderRadius: '50%',
+                        backgroundColor: 'rgba(255, 255, 255, 0.1)',
+                        color: '#ffffff',
+                        lineHeight: 0,
+                      }}
+                    >
+                      <PictureInPicture2 size={18} />
+                    </motion.button>
+                  )}
                   {onToggleFavorite && (
                     <motion.button
                       whileTap={{ scale: 0.9 }}
@@ -932,7 +957,44 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = memo(({
                             </button>
                           )}
 
-                          {/* ۳. تنظیمات */}
+                          {/* ۳. نمای پاپ‌آپ */}
+                          {onOpenPopupView && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIsMenuOpen(false);
+                                setHoveredMenuItem(null);
+                                onOpenPopupView();
+                              }}
+                              onMouseEnter={() => setHoveredMenuItem('popup')}
+                              onMouseLeave={() => setHoveredMenuItem(null)}
+                              style={{
+                                width: '100%',
+                                padding: '10px 12px',
+                                borderRadius: '9px',
+                                border: 'none',
+                                outline: 'none',
+                                backgroundColor:
+                                  hoveredMenuItem === 'popup'
+                                    ? 'rgba(255, 255, 255, 0.11)'
+                                    : 'transparent',
+                                color: '#ffffff',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '10px',
+                                fontSize: '0.8438rem',
+                                fontWeight: 500,
+                                textAlign: 'start',
+                                cursor: 'pointer',
+                                transition: 'background-color 0.12s ease',
+                              }}
+                            >
+                              <PictureInPicture2 size={16} />
+                              <span>{t.popupView || 'پاپ‌آپ ویو'}</span>
+                            </button>
+                          )}
+
+                          {/* ۴. تنظیمات */}
                           {onOpenSettings && (
                             <button
                               type="button"
@@ -1854,8 +1916,6 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = memo(({
                     maxWidth: '300px',
                     boxSizing: 'border-box',
                   }}
-                  onMouseEnter={() => setIsHoveringVolume(true)}
-                  onMouseLeave={() => setIsHoveringVolume(false)}
                   onWheel={(e) => {
                     e.preventDefault();
                     const delta = e.deltaY < 0 ? 0.05 : -0.05;
@@ -1868,56 +1928,23 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = memo(({
                     title={t.mute || 'Mute'}
                     style={{ ...btnStyle, color: iconInactiveColor }}
                   >
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-                      <path d="M7 9v6h4l5 5V4L11 9H7z" />
-                    </svg>
+                    <VolumeIcon level={volume === 0 ? 'mute' : 'off'} size={16} />
                   </button>
 
-                  <div style={{ flex: 1, position: 'relative', height: '22px', display: 'flex', alignItems: 'center' }}>
-                    <div
-                      style={{
-                        position: 'absolute',
-                        left: 0,
-                        right: 0,
-                        height: '5px',
-                        backgroundColor: 'rgba(255, 255, 255, 0.2)',
-                        borderRadius: '999px',
-                        transformOrigin: 'center center',
-                        transform: isHoveringVolume ? 'scaleY(1)' : 'scaleY(0.6)',
-                        transition: 'transform 0.18s cubic-bezier(0.22, 1, 0.36, 1)',
-                        willChange: 'transform',
-                        overflow: 'hidden',
-                        pointerEvents: 'none',
-                      }}
-                    >
-                      <div
-                        style={{
-                          width: `${volumePercent}%`,
-                          height: '100%',
-                          backgroundColor: primaryColor,
-                          borderRadius: 0,
-                        }}
-                      />
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={1}
-                      step={0.01}
-                      value={volume}
-                      onChange={(e) => onVolumeChange(Number(e.target.value))}
-                      style={{
-                        position: 'absolute',
-                        left: 0,
-                        top: 0,
-                        width: '100%',
-                        height: '100%',
-                        opacity: 0,
-                        cursor: 'pointer',
-                        zIndex: 2,
-                      }}
-                    />
-                  </div>
+                  <VolumeScrubber
+                    volume={volume}
+                    maxVolume={maxVolFactor}
+                    onChange={onVolumeChange}
+                    primaryColor={primaryColor}
+                    trackBgColor="rgba(255, 255, 255, 0.2)"
+                    glowColor={glowColor}
+                    isDarkSurface={true}
+                    tooltipTextColor="#ffffff"
+                    height={22}
+                    restScaleY={0.6}
+                    showTooltip={true}
+                    ariaLabel={t.volume || 'Volume'}
+                  />
 
                   <button
                     type="button"
@@ -1925,9 +1952,7 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = memo(({
                     title={t.maxVolume || 'Max Volume'}
                     style={{ ...btnStyle, color: iconInactiveColor }}
                   >
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-                      <path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z" />
-                    </svg>
+                    <VolumeIcon level="up" size={16} />
                   </button>
                 </div>
               </div>

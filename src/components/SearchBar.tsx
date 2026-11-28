@@ -737,7 +737,10 @@ export const SearchBar = ({
           style={{
             background: 'none',
             border: 'none',
-            padding: '8px',
+            width: '36px',
+            height: '36px',
+            padding: 0,
+            lineHeight: 0,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -745,6 +748,7 @@ export const SearchBar = ({
             color: textMuted,
             borderRadius: theme.radius?.md || '10px',
             transition: 'background-color 0.15s ease, color 0.15s ease',
+            flexShrink: 0,
           }}
           onMouseEnter={(e) => {
             e.currentTarget.style.backgroundColor = hoverBg;
@@ -755,7 +759,7 @@ export const SearchBar = ({
             e.currentTarget.style.color = textMuted;
           }}
         >
-          <Search size={22} />
+          <Search size={21} />
         </motion.button>
       )}
 

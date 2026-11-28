@@ -1,22 +1,25 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { motion } from 'framer-motion';
-import { Heart } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { AnimatePresence, motion } from 'framer-motion';
+import { Heart, PictureInPicture2 } from 'lucide-react';
 import { DEFAULT_PLAYBACK_PREFERENCES, PLAY_COUNT_THRESHOLD_SECONDS } from '../player/constants';
 import type { DisplaySettings, PlaybackPreferences, Playlist, RepeatMode, SleepTimerState, Song, SoundSettings } from '../types';
 import { FullScreenPlayer } from './FullScreenPlayer';
+import { PopupPlayerView } from './PopupPlayerView';
 import { QueueDrawer } from './QueueDrawer';
 import { CoverImage } from './CoverImage';
 import { MarqueeText } from './MarqueeText';
 import { ProgressScrubber } from './ProgressScrubber';
+import { VolumeIcon, VolumeScrubber } from './VolumeScrubber';
 import { syncMediaSession, syncMediaSessionPosition } from '../utils/mediaSession';
 import { DEFAULT_SOUND_SETTINGS, audioEffects } from '../player/audioEffects';
 import { DEFAULT_DISPLAY_SETTINGS } from '../theme';
+import { mixHex, withAlpha } from '../utils/color';
 import { usePersistentState } from '../hooks/usePersistentState';
 import { STORAGE_KEYS } from '../storage/keys';
 import { readJSON, writeJSON } from '../storage/safeStorage';
 import { getAudioBlob } from '../storage/mediaStore';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
-import { withAlpha } from '../utils/color';
 
 /**
  * رنگ‌ها و متریال نوار پلیر Prism Music هماهنگ با پالت و تم روشن/تاریک:
@@ -175,14 +178,86 @@ export const PlayerBar = ({
   );
   const lastNonZeroVolumeRef = useRef<number>(volume > 0 ? volume : 1);
   const [isHoveringVolume, setIsHoveringVolume] = useState(false);
+  const [isDraggingVolume, setIsDraggingVolume] = useState(false);
+  const volumeCloseTimerRef = useRef<number | null>(null);
+  const barContainerRef = useRef<HTMLDivElement>(null);
+  const volumeAnchorRef = useRef<HTMLDivElement>(null);
+  const [volumeGateCoords, setVolumeGateCoords] = useState<{
+    left: number;
+    bottom: number;
+    anchorCenterX: number;
+    bridgeHeight: number;
+  } | null>(null);
   const [isNowPlayingOpen, setIsNowPlayingOpen] = useState(false);
+  const [isPopupOpen, setIsPopupOpen] = useState(false);
   const [isHeartPopping, setIsHeartPopping] = useState(false);
   const heartTimerRef = useRef<number | null>(null);
+
+  const isVolumeGateOpen = isHoveringVolume || isDraggingVolume;
+  const gateWidth = 174;
+  const gateHeight = 34;
+
+  const updateVolumeGateCoords = useCallback(() => {
+    const btnEl = volumeAnchorRef.current;
+    if (!btnEl || typeof window === 'undefined') return;
+    const btnRect = btnEl.getBoundingClientRect();
+    const barRect = barContainerRef.current?.getBoundingClientRect();
+    const anchorCenterX = btnRect.left + btnRect.width / 2;
+    const clampedLeft = Math.max(
+      12,
+      Math.min(window.innerWidth - gateWidth - 12, anchorCenterX - gateWidth / 2)
+    );
+    const barTop = barRect ? barRect.top : btnRect.top;
+    const bottom = Math.max(16, window.innerHeight - barTop + 8);
+    const gateBottomY = window.innerHeight - bottom;
+    const bridgeHeight = Math.max(10, Math.round(btnRect.top - gateBottomY + 6));
+    setVolumeGateCoords({
+      left: Math.round(clampedLeft),
+      bottom: Math.round(bottom),
+      anchorCenterX: Math.round(anchorCenterX),
+      bridgeHeight,
+    });
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!isVolumeGateOpen) return;
+    updateVolumeGateCoords();
+    window.addEventListener('resize', updateVolumeGateCoords);
+    return () => window.removeEventListener('resize', updateVolumeGateCoords);
+  }, [isVolumeGateOpen, updateVolumeGateCoords]);
+
+  const openVolumeGate = useCallback(() => {
+    if (volumeCloseTimerRef.current) {
+      window.clearTimeout(volumeCloseTimerRef.current);
+      volumeCloseTimerRef.current = null;
+    }
+    updateVolumeGateCoords();
+    setIsHoveringVolume(true);
+  }, [updateVolumeGateCoords]);
+
+  const scheduleCloseVolumeGate = useCallback(() => {
+    if (volumeCloseTimerRef.current) {
+      window.clearTimeout(volumeCloseTimerRef.current);
+    }
+    volumeCloseTimerRef.current = window.setTimeout(() => {
+      volumeCloseTimerRef.current = null;
+      setIsHoveringVolume(false);
+    }, 140);
+  }, []);
+
+  useEffect(() => {
+    if (!currentSong && isPopupOpen) {
+      setIsPopupOpen(false);
+    }
+  }, [currentSong, isPopupOpen]);
 
   useEffect(() => {
     return () => {
       if (heartTimerRef.current) {
         window.clearTimeout(heartTimerRef.current);
+      }
+      if (volumeCloseTimerRef.current) {
+        window.clearTimeout(volumeCloseTimerRef.current);
       }
     };
   }, []);
@@ -654,14 +729,6 @@ export const PlayerBar = ({
     else setRepeatMode('off');
   }, [repeatMode, setRepeatMode]);
 
-  const handleVolumeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const vol = Math.min(maxVolFactor, Number(e.target.value));
-    setVolume(vol);
-    audioEffects.setMasterVolume(vol);
-    applyDeckPlaybackParams(audioRefA.current, vol, soundSettings.playbackSpeed, soundSettings.preservePitch);
-    applyDeckPlaybackParams(audioRefB.current, vol, soundSettings.playbackSpeed, soundSettings.preservePitch);
-  };
-
   const handleSeek = useCallback(
     (newTime: number) => {
       const audio = getActiveAudio();
@@ -745,9 +812,21 @@ export const PlayerBar = ({
       if (currentSong) {
         setIsNowPlayingOpen((prev) => {
           if (prev) setShowFsQueue(false);
+          else setIsPopupOpen(false);
           return !prev;
         });
       }
+    },
+    onTogglePopupView: () => {
+      if (!currentSong) return;
+      setIsPopupOpen((prev) => {
+        const next = !prev;
+        if (next) {
+          setIsNowPlayingOpen(false);
+          setShowFsQueue(false);
+        }
+        return next;
+      });
     },
     onOpenSearch: () => window.dispatchEvent(new CustomEvent('app:open-search')),
     onOpenSettings: () => onOpenSettings?.(),
@@ -915,7 +994,9 @@ export const PlayerBar = ({
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
+  const isNarrowMobile = viewport.width < 480;
   const isMobile = viewport.width < 768;
+  const isWideMobile = isMobile && viewport.width >= 480;
   const isCompactDesktop = !isMobile && viewport.width < 960;
   const isShortWindow = !isMobile && viewport.height < 680;
 
@@ -940,26 +1021,57 @@ export const PlayerBar = ({
     justifyContent: 'center',
     cursor: 'pointer',
     padding: 0,
+    lineHeight: 0,
   };
 
   const isDocked = displaySettings.playerBarStyle === 'docked';
 
   return (
+    <>
+      <style>{BUTTON_CSS}</style>
+
+      {/* # کامپوننت حرفه‌ای صف پخش (دسکتاپ و موبایل) */}
+      <QueueDrawer
+        isOpen={showQueue}
+        onClose={() => setShowQueue(false)}
+        queue={queue}
+        currentSong={currentSong}
+        currentQueueIndex={currentQueueIndex}
+        isPlaying={isPlaying}
+        onPlaySong={(idx: number) => onPlayQueueSong?.(idx)}
+        onRemoveFromQueue={removeFromQueue}
+        onRemoveSelectedFromQueue={removeFromQueueIndices}
+        onPlayNextInQueue={onPlayNextInQueue}
+        onReorderQueue={reorderQueue}
+        onClearQueue={() => onClearQueue?.()}
+        onShuffleQueue={() => onShuffleQueue?.()}
+        playlists={playlists}
+        onAddSongToPlaylist={onAddSongToPlaylist}
+        onAddSongsToPlaylist={onAddSongsToPlaylist}
+        onCreatePlaylist={onCreatePlaylist}
+        theme={theme}
+        t={t}
+        isMobile={isMobile}
+      />
+
       <div
+        ref={barContainerRef}
         style={{
           boxSizing: 'border-box',
-          height: isMobile ? '66px' : isCompactDesktop || isShortWindow ? '80px' : '92px',
-          width: isDocked ? '100%' : isMobile ? '320px' : '92%',
-          maxWidth: isDocked ? '100%' : isMobile ? 'calc(100% - 24px)' : '1040px',
+          height: isNarrowMobile ? '60px' : isMobile ? '66px' : isCompactDesktop || isShortWindow ? '80px' : '92px',
+          width: isDocked ? '100%' : isMobile ? 'calc(100% - 20px)' : '92%',
+          maxWidth: isDocked ? '100%' : isNarrowMobile ? '460px' : isMobile ? '640px' : '1040px',
           // # سطح شیشه‌ای نوار (پس‌زمینه، لبه، بلور و سایه) از تم می‌آید
           background: theme.glass.bar.background,
           backdropFilter: theme.glass.bar.backdropFilter || `blur(${theme.display?.playerBarBlur ?? theme.display?.glassBlur ?? 28}px) saturate(190%)`,
           WebkitBackdropFilter: theme.glass.bar.backdropFilter || `blur(${theme.display?.playerBarBlur ?? theme.display?.glassBlur ?? 28}px) saturate(190%)`,
-          borderRadius: isDocked ? '0px' : isMobile ? theme.radius.lg || '18px' : theme.radius.xl || '24px',
+          borderRadius: isDocked ? '0px' : isNarrowMobile ? '16px' : isMobile ? theme.radius.lg || '18px' : theme.radius.xl || '24px',
           margin: isDocked
             ? '0'
+            : isNarrowMobile
+            ? '0 auto 8px auto'
             : isMobile
-            ? '0 auto 12px auto'
+            ? '0 auto 10px auto'
             : isShortWindow || isCompactDesktop
             ? '0 auto 10px auto'
             : '0 auto 16px auto',
@@ -967,45 +1079,20 @@ export const PlayerBar = ({
           gridTemplateColumns: isMobile
             ? undefined
             : isCompactDesktop
-            ? 'minmax(0, 1fr) minmax(240px, min(500px, 46%)) minmax(0, 1fr)'
-            : 'minmax(0, 1fr) minmax(280px, min(560px, 48%)) minmax(0, 1fr)',
+            ? 'minmax(0, 1fr) minmax(240px, min(420px, 44%)) minmax(0, 1fr)'
+            : 'minmax(0, 1fr) minmax(260px, min(500px, 46%)) minmax(0, 1fr)',
           alignItems: 'center',
           justifyContent: isMobile ? 'space-between' : undefined,
-          padding: isMobile ? '0 10px' : isCompactDesktop ? '0 16px' : '0 24px',
+          padding: isNarrowMobile ? '0 10px' : isMobile ? '0 14px' : isCompactDesktop ? '0 16px' : '0 24px',
           position: 'relative',
           color: songTitleColor,
           zIndex: 20,
           boxShadow: isDocked ? '0 -8px 28px rgba(0,0,0,0.22)' : theme.glass.bar.boxShadow,
           border: isDocked ? 'none' : theme.glass.bar.border,
           borderTop: isDocked ? theme.glass.bar.border : theme.glass.bar.border,
-          gap: isMobile ? '8px' : isCompactDesktop ? '10px' : '14px',
+          gap: isNarrowMobile ? '8px' : isMobile ? '10px' : isCompactDesktop ? '10px' : '14px',
         }}
       >
-        <style>{BUTTON_CSS}</style>
-
-        {/* # کامپوننت حرفه‌ای صف پخش (دسکتاپ و موبایل) */}
-        <QueueDrawer
-          isOpen={showQueue}
-          onClose={() => setShowQueue(false)}
-          queue={queue}
-          currentSong={currentSong}
-          currentQueueIndex={currentQueueIndex}
-          isPlaying={isPlaying}
-          onPlaySong={(idx: number) => onPlayQueueSong?.(idx)}
-          onRemoveFromQueue={removeFromQueue}
-          onRemoveSelectedFromQueue={removeFromQueueIndices}
-          onPlayNextInQueue={onPlayNextInQueue}
-          onReorderQueue={reorderQueue}
-          onClearQueue={() => onClearQueue?.()}
-          onShuffleQueue={() => onShuffleQueue?.()}
-          playlists={playlists}
-          onAddSongToPlaylist={onAddSongToPlaylist}
-          onAddSongsToPlaylist={onAddSongsToPlaylist}
-          onCreatePlaylist={onCreatePlaylist}
-          theme={theme}
-          t={t}
-          isMobile={isMobile}
-        />
 
       {/* # اطلاعات آهنگ (کلیک برای باز کردن تمام صفحه) */}
       <div
@@ -1013,7 +1100,7 @@ export const PlayerBar = ({
         style={{
           display: 'flex',
           alignItems: 'center',
-          gap: isMobile ? '10px' : '12px',
+          gap: isNarrowMobile ? '8px' : isMobile ? '10px' : '12px',
           width: isMobile ? 'auto' : '100%',
           maxWidth: isMobile ? undefined : '280px',
           flex: isMobile ? 1 : undefined,
@@ -1027,13 +1114,13 @@ export const PlayerBar = ({
             <CoverImage
               src={currentSong.cover}
               alt=""
-              iconSize={isMobile ? 18 : 20}
+              iconSize={isNarrowMobile ? 16 : isMobile ? 18 : 20}
               iconColor={palette.iconDim}
               fallbackBg={theme.isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)'}
               style={{
-                width: isMobile ? '42px' : '48px',
-                height: isMobile ? '42px' : '48px',
-                minWidth: isMobile ? '42px' : '48px',
+                width: isNarrowMobile ? '36px' : isMobile ? '40px' : '48px',
+                height: isNarrowMobile ? '36px' : isMobile ? '40px' : '48px',
+                minWidth: isNarrowMobile ? '36px' : isMobile ? '40px' : '48px',
                 borderRadius: theme.radius.sm,
                 objectFit: 'cover',
                 border: theme.isDark
@@ -1049,7 +1136,7 @@ export const PlayerBar = ({
                 gapPx={36}
                 style={{
                   fontWeight: '600',
-                  fontSize: isMobile ? '0.8125rem' : '0.875rem',
+                  fontSize: isNarrowMobile ? '0.75rem' : isMobile ? '0.8125rem' : '0.875rem',
                   color: songTitleColor,
                 }}
               />
@@ -1059,8 +1146,8 @@ export const PlayerBar = ({
                 gapPx={36}
                 style={{
                   color: artistColor,
-                  fontSize: isMobile ? '0.6875rem' : '0.75rem',
-                  marginTop: '2px',
+                  fontSize: isNarrowMobile ? '0.625rem' : isMobile ? '0.6875rem' : '0.75rem',
+                  marginTop: isNarrowMobile ? '1px' : '2px',
                 }}
               />
             </div>
@@ -1069,7 +1156,7 @@ export const PlayerBar = ({
           <div
             style={{
               color: artistColor,
-              fontSize: isMobile ? '0.8125rem' : '0.875rem',
+              fontSize: isNarrowMobile ? '0.75rem' : isMobile ? '0.8125rem' : '0.875rem',
               whiteSpace: 'nowrap',
               overflow: 'hidden',
               textOverflow: 'ellipsis',
@@ -1091,6 +1178,7 @@ export const PlayerBar = ({
           maxWidth: isMobile ? 'none' : '100%',
           justifySelf: isMobile ? undefined : 'center',
           paddingBottom: isMobile ? '0' : '4px',
+          flexShrink: 0,
         }}
       >
         {/* نوار پیشرفت فقط در دسکتاپ نمایش داده می‌شود */}
@@ -1120,7 +1208,7 @@ export const PlayerBar = ({
           style={{
             display: 'flex',
             alignItems: 'center',
-            gap: isMobile ? '2px' : isCompactDesktop ? '12px' : '18px',
+            gap: isNarrowMobile ? '0px' : isMobile ? '2px' : isCompactDesktop ? '12px' : '18px',
           }}
         >
           {!isMobile && (
@@ -1168,12 +1256,12 @@ export const PlayerBar = ({
             title={t.previous || 'Previous'}
             style={{
               ...btnStyle,
-              width: isMobile ? '26px' : isCompactDesktop ? '36px' : '42px',
-              height: isMobile ? '26px' : isCompactDesktop ? '36px' : '42px',
+              width: isNarrowMobile ? '34px' : isMobile ? '36px' : isCompactDesktop ? '36px' : '42px',
+              height: isNarrowMobile ? '36px' : isMobile ? '38px' : isCompactDesktop ? '36px' : '42px',
               color: iconColor,
             }}
           >
-            <svg width={isMobile ? '17' : isCompactDesktop ? '22' : '27'} height={isMobile ? '17' : isCompactDesktop ? '22' : '27'} viewBox="0 0 16 16" fill="currentColor">
+            <svg width={isNarrowMobile ? '22' : isMobile ? '23' : isCompactDesktop ? '22' : '27'} height={isNarrowMobile ? '22' : isMobile ? '23' : isCompactDesktop ? '22' : '27'} viewBox="0 0 16 16" fill="currentColor">
               <path d="M8.404 7.304a.802.802 0 0 0 0 1.392l6.363 3.692c.52.302 1.233-.043 1.233-.696V4.308c0-.653-.713-.998-1.233-.696z" />
               <path d="M.404 7.304a.802.802 0 0 0 0 1.392l6.363 3.692c.52.302 1.233-.043 1.233-.696V4.308c0-.653-.713-.998-1.233-.696z" />
             </svg>
@@ -1188,20 +1276,20 @@ export const PlayerBar = ({
             title={isPlaying ? t.pause || 'Pause' : t.play || 'Play'}
             style={{
               ...btnStyle,
-              width: isMobile ? '32px' : isCompactDesktop ? '42px' : '48px',
-              height: isMobile ? '32px' : isCompactDesktop ? '42px' : '48px',
+              width: isNarrowMobile ? '40px' : isMobile ? '42px' : isCompactDesktop ? '42px' : '48px',
+              height: isNarrowMobile ? '40px' : isMobile ? '42px' : isCompactDesktop ? '42px' : '48px',
               color: iconColor,
               flexShrink: 0,
             }}
           >
             {isPlaying ? (
-              <svg width={isMobile ? '22' : isCompactDesktop ? '32' : '38'} height={isMobile ? '22' : isCompactDesktop ? '32' : '38'} viewBox="0 0 16 16" fill="currentColor">
+              <svg width={isNarrowMobile ? '30' : isMobile ? '31' : isCompactDesktop ? '32' : '38'} height={isNarrowMobile ? '30' : isMobile ? '31' : isCompactDesktop ? '32' : '38'} viewBox="0 0 16 16" fill="currentColor">
                 <path d="M5.5 3.5A1.5 1.5 0 0 1 7 5v6a1.5 1.5 0 0 1-3 0V5a1.5 1.5 0 0 1 1.5-1.5m5 0A1.5 1.5 0 0 1 12 5v6a1.5 1.5 0 0 1-3 0V5a1.5 1.5 0 0 1 1.5-1.5" />
               </svg>
             ) : (
               <svg
-                width={isMobile ? '22' : isCompactDesktop ? '32' : '38'}
-                height={isMobile ? '22' : isCompactDesktop ? '32' : '38'}
+                width={isNarrowMobile ? '30' : isMobile ? '31' : isCompactDesktop ? '32' : '38'}
+                height={isNarrowMobile ? '30' : isMobile ? '31' : isCompactDesktop ? '32' : '38'}
                 viewBox="0 0 16 16"
                 fill="currentColor"
                 style={{ transform: 'translateX(1.5px)' }}
@@ -1220,12 +1308,12 @@ export const PlayerBar = ({
             title={t.next || 'Next'}
             style={{
               ...btnStyle,
-              width: isMobile ? '26px' : isCompactDesktop ? '36px' : '42px',
-              height: isMobile ? '26px' : isCompactDesktop ? '36px' : '42px',
+              width: isNarrowMobile ? '34px' : isMobile ? '36px' : isCompactDesktop ? '36px' : '42px',
+              height: isNarrowMobile ? '36px' : isMobile ? '38px' : isCompactDesktop ? '36px' : '42px',
               color: iconColor,
             }}
           >
-            <svg width={isMobile ? '17' : isCompactDesktop ? '22' : '27'} height={isMobile ? '17' : isCompactDesktop ? '22' : '27'} viewBox="0 0 16 16" fill="currentColor">
+            <svg width={isNarrowMobile ? '22' : isMobile ? '23' : isCompactDesktop ? '22' : '27'} height={isNarrowMobile ? '22' : isMobile ? '23' : isCompactDesktop ? '22' : '27'} viewBox="0 0 16 16" fill="currentColor">
               <path d="M7.596 7.304a.802.802 0 0 1 0 1.392l-6.363 3.692C.713 12.69 0 12.345 0 11.692V4.308c0-.653.713-.998 1.233-.696z" />
               <path d="M15.596 7.304a.802.802 0 0 1 0 1.392l-6.363 3.692C8.713 12.69 8 12.345 8 11.692V4.308c0-.653.713-.998 1.233-.696z" />
             </svg>
@@ -1278,6 +1366,94 @@ export const PlayerBar = ({
         </div>
       </div>
 
+      {/* # دکمه‌های کمکی فشرده برای صفحه‌های ۳:۴ و موبایل عریض (۴۸۰ تا ۷۶۷ پیکسل) */}
+      {isWideMobile && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '2px',
+            flexShrink: 0,
+          }}
+        >
+          {viewport.width >= 540 && currentSong && onToggleFavorite && (
+            <button
+              type="button"
+              className="pb-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleFavorite(currentSong.id);
+              }}
+              title={
+                currentSong.isFavorite
+                  ? t.removeFromFavorites || 'Remove from Favourites'
+                  : t.addToFavorites || 'Add to Favourites'
+              }
+              style={{
+                ...btnStyle,
+                width: '32px',
+                height: '32px',
+                borderRadius: '50%',
+                color: currentSong.isFavorite ? '#ff3b30' : iconInactiveColor,
+                flexShrink: 0,
+              }}
+            >
+              <Heart
+                size={17}
+                fill={currentSong.isFavorite ? '#ff3b30' : 'none'}
+                color={currentSong.isFavorite ? '#ff3b30' : iconInactiveColor}
+                strokeWidth={2}
+              />
+            </button>
+          )}
+          {viewport.width >= 580 && currentSong && (
+            <button
+              type="button"
+              className="pb-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                setIsNowPlayingOpen(false);
+                setShowFsQueue(false);
+                setIsPopupOpen((prev) => !prev);
+              }}
+              title={`${t.popupView || 'Pop-up View'} (Shift+P)`}
+              style={{
+                ...btnStyle,
+                width: '32px',
+                height: '32px',
+                borderRadius: '50%',
+                color: isPopupOpen ? iconActiveColor : iconInactiveColor,
+                flexShrink: 0,
+              }}
+            >
+              <PictureInPicture2 size={16} strokeWidth={2} />
+            </button>
+          )}
+          <button
+            type="button"
+            className="pb-btn"
+            data-queue-toggle="true"
+            onClick={(e) => {
+              e.stopPropagation();
+              setShowQueue(!showQueue);
+            }}
+            title={`${t.queue || 'Play Queue'} (Q)`}
+            style={{
+              ...btnStyle,
+              width: '34px',
+              height: '34px',
+              borderRadius: '10px',
+              color: showQueue ? iconActiveColor : iconInactiveColor,
+              flexShrink: 0,
+            }}
+          >
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z" />
+            </svg>
+          </button>
+        </div>
+      )}
+
       {/* # کنترل صدا، علاقه‌مندی و صف فقط در دسکتاپ */}
       {!isMobile && (
         <div
@@ -1291,17 +1467,28 @@ export const PlayerBar = ({
             gap: '4px',
           }}
         >
+          {/* کنترل افقی ولوم با بازشدن نرم و ساده روی هاور بالای نوار پخش */}
           <div
-            style={{ position: 'relative', display: 'flex', alignItems: 'center', height: '34px' }}
-            onMouseEnter={() => setIsHoveringVolume(true)}
-            onMouseLeave={() => setIsHoveringVolume(false)}
+            ref={volumeAnchorRef}
+            style={{
+              position: 'relative',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              height: '32px',
+              flexShrink: 0,
+            }}
+            onMouseEnter={openVolumeGate}
+            onMouseLeave={scheduleCloseVolumeGate}
             onWheel={(e) => {
               e.preventDefault();
+              openVolumeGate();
               const delta = e.deltaY < 0 ? 0.05 : -0.05;
               handleDirectVolumeChange(volume + delta);
             }}
           >
             <button
+              type="button"
               className="pb-btn"
               onClick={handleToggleMute}
               title={`${volume === 0 ? (t.unmute || 'Unmute') : (t.mute || 'Mute')} (M)`}
@@ -1309,100 +1496,186 @@ export const PlayerBar = ({
                 ...btnStyle,
                 width: '32px',
                 height: '32px',
+                borderRadius: '50%',
                 color: iconInactiveColor,
+                flexShrink: 0,
               }}
             >
-              {volume === 0 ? (
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.796 8.796 0 0 0 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3 3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a8.99 8.99 0 0 0 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4 9.91 6.09 12 8.18V4z" />
-                </svg>
-              ) : (
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z" />
-                </svg>
-              )}
+              <VolumeIcon volume={effectiveVolume} size={19} />
             </button>
-            <div
-              style={{
-                position: 'absolute',
-                bottom: '100%',
-                left: '50%',
-                transform: 'translateX(-50%)',
-                height: isHoveringVolume ? '128px' : '0px',
-                width: '40px',
-                opacity: isHoveringVolume ? 1 : 0,
-                overflow: 'hidden',
-                transition: 'opacity 0.2s ease, height 0.22s cubic-bezier(0.22, 1, 0.36, 1)',
-                backgroundColor: withAlpha(theme.colors.surfaceSolid || theme.colors.background, 0.96),
-                backdropFilter: 'blur(16px)',
-                borderRadius: theme.radius.lg,
-                border: `1px solid ${theme.colors.border}`,
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '6px',
-                padding: isHoveringVolume ? '10px 0' : '0',
-                marginBottom: '10px',
-                boxShadow: '0 8px 24px rgba(0,0,0,0.35)',
-              }}
-            >
-              {/* # درصد صدا */}
-              <span
-                style={{
-                  fontSize: '0.6875rem',
-                  fontWeight: 600,
-                  color: theme.colors.textPrimary,
-                  fontVariantNumeric: 'tabular-nums',
-                }}
-              >
-                {Math.round(volumePercent)}
-              </span>
-              <div style={{ position: 'relative', width: '20px', height: '80px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <div
-                  style={{
-                    position: 'absolute',
-                    top: 0,
-                    bottom: 0,
-                    width: '4px',
-                    backgroundColor: theme.isDark ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.1)',
-                    borderRadius: '2px',
-                    left: '8px',
-                  }}
-                ></div>
-                <div
-                  style={{
-                    position: 'absolute',
-                    bottom: 0,
-                    height: `${volumePercent}%`,
-                    width: '4px',
-                    backgroundColor: theme.colors.primary,
-                    borderRadius: '2px',
-                    left: '8px',
-                  }}
-                ></div>
-                <input
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.01}
-                  value={effectiveVolume}
-                  onChange={handleVolumeChange}
-                  style={{
-                    position: 'absolute',
-                    width: '80px',
-                    height: '20px',
-                    transform: 'rotate(-90deg)',
-                    opacity: 0,
-                    cursor: 'pointer',
-                    zIndex: 2,
-                    left: '-30px',
-                    top: '30px',
-                  }}
-                />
-              </div>
-            </div>
           </div>
+
+          {typeof document !== 'undefined' &&
+            createPortal(
+              <AnimatePresence>
+                {isVolumeGateOpen && volumeGateCoords && (
+                  <motion.div
+                    key="playerbar-volume-gate"
+                    initial={{ opacity: 0, y: 7, scale: 0.95 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: 5, scale: 0.96 }}
+                    transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                    dir="ltr"
+                    onMouseEnter={openVolumeGate}
+                    onMouseLeave={scheduleCloseVolumeGate}
+                    onWheel={(e) => {
+                      e.preventDefault();
+                      openVolumeGate();
+                      const delta = e.deltaY < 0 ? 0.05 : -0.05;
+                      handleDirectVolumeChange(volume + delta);
+                    }}
+                    style={{
+                      position: 'fixed',
+                      left: `${volumeGateCoords.left}px`,
+                      bottom: `${volumeGateCoords.bottom}px`,
+                      width: `${gateWidth}px`,
+                      height: `${gateHeight}px`,
+                      transformOrigin: 'center bottom',
+                      willChange: 'transform, opacity',
+                      zIndex: 90,
+                    }}
+                  >
+                    {/* پل نامرئی باریک دقیقاً بالای دکمه صدا تا هنگام حرکت نشانگر بسته نشود */}
+                    <div
+                      aria-hidden="true"
+                      style={{
+                        position: 'absolute',
+                        top: '100%',
+                        left: `${Math.max(
+                          0,
+                          Math.min(gateWidth - 44, volumeGateCoords.anchorCenterX - volumeGateCoords.left - 22)
+                        )}px`,
+                        width: '44px',
+                        height: `${volumeGateCoords.bridgeHeight}px`,
+                      }}
+                    />
+
+                    <div
+                      style={{
+                        width: '100%',
+                        height: '100%',
+                        boxSizing: 'border-box',
+                        padding: '0 10px',
+                        borderRadius: theme.radius.md || '12px',
+                        background: theme.isDark
+                          ? `linear-gradient(180deg, ${withAlpha(
+                              mixHex(theme.colors.surfaceSolid, '#ffffff', 0.08),
+                              Math.min(
+                                0.97,
+                                Math.max(
+                                  0.76,
+                                  Math.min(
+                                    0.95,
+                                    (displaySettings.playerBarOpacity ??
+                                      theme.display?.playerBarOpacity ??
+                                      0.56) + 0.22
+                                  )
+                                ) + 0.04
+                              )
+                            )} 0%, ${withAlpha(
+                              theme.colors.surfaceSolid,
+                              Math.max(
+                                0.76,
+                                Math.min(
+                                  0.95,
+                                  (displaySettings.playerBarOpacity ??
+                                    theme.display?.playerBarOpacity ??
+                                    0.56) + 0.22
+                                )
+                              )
+                            )} 100%)`
+                          : `linear-gradient(180deg, ${withAlpha(
+                              mixHex('#ffffff', theme.colors.surfaceSolid, 0.36),
+                              Math.min(
+                                0.96,
+                                Math.max(
+                                  0.76,
+                                  Math.min(
+                                    0.95,
+                                    (displaySettings.playerBarOpacity ??
+                                      theme.display?.playerBarOpacity ??
+                                      0.56) + 0.22
+                                  )
+                                ) + 0.06
+                              )
+                            )} 0%, ${withAlpha(
+                              mixHex('#ffffff', theme.colors.surfaceSolid, 0.64),
+                              Math.max(
+                                0.76,
+                                Math.min(
+                                  0.95,
+                                  (displaySettings.playerBarOpacity ??
+                                    theme.display?.playerBarOpacity ??
+                                    0.56) + 0.22
+                                )
+                              )
+                            )} 100%)`,
+                        backdropFilter:
+                          theme.glass.bar.backdropFilter ||
+                          `blur(${theme.display?.playerBarBlur ?? theme.display?.glassBlur ?? 28}px) saturate(190%)`,
+                        WebkitBackdropFilter:
+                          theme.glass.bar.backdropFilter ||
+                          `blur(${theme.display?.playerBarBlur ?? theme.display?.glassBlur ?? 28}px) saturate(190%)`,
+                        border: theme.glass.bar.border,
+                        boxShadow: theme.glass.bar.boxShadow,
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '7px',
+                      }}
+                    >
+                      <button
+                        type="button"
+                        className="pb-btn"
+                        onClick={handleToggleMute}
+                        title={volume === 0 ? (t.unmute || 'Unmute') : (t.mute || 'Mute')}
+                        style={{
+                          ...btnStyle,
+                          width: '18px',
+                          height: '18px',
+                          color: iconInactiveColor,
+                          flexShrink: 0,
+                        }}
+                      >
+                        <VolumeIcon volume={effectiveVolume} size={15} />
+                      </button>
+
+                      <VolumeScrubber
+                        volume={effectiveVolume}
+                        maxVolume={maxVolFactor}
+                        onChange={handleDirectVolumeChange}
+                        onDragStateChange={setIsDraggingVolume}
+                        primaryColor={theme.colors.primary}
+                        trackBgColor={
+                          theme.isDark ? 'rgba(255, 255, 255, 0.2)' : 'rgba(0, 0, 0, 0.14)'
+                        }
+                        glowColor={glowColor}
+                        isDarkSurface={Boolean(theme.isDark)}
+                        tooltipTextColor={songTitleColor}
+                        height={18}
+                        restScaleY={0.68}
+                        showTooltip={false}
+                        ariaLabel={t.volume || 'Volume'}
+                      />
+
+                      <span
+                        style={{
+                          fontSize: '0.6875rem',
+                          fontWeight: 700,
+                          fontVariantNumeric: 'tabular-nums',
+                          color: artistColor,
+                          minWidth: '20px',
+                          textAlign: 'right',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {Math.round(volumePercent)}
+                      </span>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>,
+              document.body
+            )}
 
           {currentSong && onToggleFavorite && (
             <button
@@ -1427,8 +1700,8 @@ export const PlayerBar = ({
               }
               style={{
                 ...btnStyle,
-                width: '32px',
-                height: '32px',
+                width: '30px',
+                height: '30px',
                 borderRadius: '50%',
                 color: currentSong.isFavorite ? '#ff3b30' : iconInactiveColor,
                 flexShrink: 0,
@@ -1446,12 +1719,35 @@ export const PlayerBar = ({
                 }}
               >
                 <Heart
-                  size={18}
+                  size={17}
                   fill={currentSong.isFavorite ? '#ff3b30' : 'none'}
                   color={currentSong.isFavorite ? '#ff3b30' : iconInactiveColor}
                   strokeWidth={2}
                 />
               </motion.span>
+            </button>
+          )}
+
+          {currentSong && (
+            <button
+              type="button"
+              className="pb-btn"
+              onClick={() => {
+                setIsNowPlayingOpen(false);
+                setShowFsQueue(false);
+                setIsPopupOpen((prev) => !prev);
+              }}
+              title={`${t.popupView || 'Pop-up View'} (Shift+P)`}
+              style={{
+                ...btnStyle,
+                width: '30px',
+                height: '30px',
+                borderRadius: '50%',
+                color: isPopupOpen ? iconActiveColor : iconInactiveColor,
+                flexShrink: 0,
+              }}
+            >
+              <PictureInPicture2 size={17} strokeWidth={2} />
             </button>
           )}
 
@@ -1462,11 +1758,11 @@ export const PlayerBar = ({
             title={`${t.queue || 'Play Queue'} (Q)`}
             style={{
               ...btnStyle,
-              padding: isCompactDesktop ? '6px' : '6px 8px',
+              padding: viewport.width < 1024 ? '6px' : '6px 8px',
               borderRadius: '10px',
               color: showQueue ? iconActiveColor : iconInactiveColor,
               backgroundColor: 'transparent',
-              gap: '6px',
+              gap: '5px',
               whiteSpace: 'nowrap',
               flexShrink: 0,
             }}
@@ -1474,12 +1770,13 @@ export const PlayerBar = ({
             <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor">
               <path d="M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z" />
             </svg>
-            {!isCompactDesktop && (
+            {viewport.width >= 1024 && (
               <span style={{ fontSize: '0.8125rem', fontWeight: '600' }}>{t.queue}</span>
             )}
           </button>
         </div>
       )}
+      </div>
       <audio
         ref={audioRefA}
         onLoadedMetadata={() => handleDurationSync('A')}
@@ -1579,6 +1876,11 @@ export const PlayerBar = ({
         onUpdateSong={onUpdateSong}
         onDeleteSong={onDeleteSong}
         onOpenSettings={onOpenSettings}
+        onOpenPopupView={() => {
+          setIsNowPlayingOpen(false);
+          setShowFsQueue(false);
+          setIsPopupOpen(true);
+        }}
         confirmBeforeDelete={playbackPrefs.confirmBeforeDelete}
         liveVisualizer={soundSettings.liveVisualizer}
         artworkStyle={displaySettings.artworkStyle}
@@ -1586,6 +1888,37 @@ export const PlayerBar = ({
         t={t}
         theme={theme}
       />
-    </div>
+
+      <PopupPlayerView
+        isOpen={isPopupOpen}
+        onClose={() => setIsPopupOpen(false)}
+        onExpandFullScreen={() => {
+          setIsPopupOpen(false);
+          if (currentSong) setIsNowPlayingOpen(true);
+        }}
+        currentSong={currentSong}
+        isPlaying={isPlaying}
+        onTogglePlay={togglePlay}
+        playNext={playNext}
+        playPrev={playPrev}
+        currentTime={currentTime}
+        duration={duration}
+        onSeek={handleSeek}
+        getLiveTime={getLivePlaybackTime}
+        volume={effectiveVolume}
+        maxVolFactor={maxVolFactor}
+        onVolumeChange={handleDirectVolumeChange}
+        onToggleMute={handleToggleMute}
+        isShuffle={isShuffle}
+        onToggleShuffle={() => setIsShuffle(!isShuffle)}
+        repeatMode={repeatMode}
+        onToggleRepeat={toggleRepeat}
+        isQueueOpen={showQueue}
+        onToggleQueue={() => setShowQueue((prev) => !prev)}
+        onToggleFavorite={onToggleFavorite}
+        t={t}
+        theme={theme}
+      />
+    </>
   );
 };

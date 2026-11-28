@@ -66,38 +66,40 @@ button, input {
   animation-play-state: paused;
 }
 
-/* # اکولایزر مینیاتوری روی کاور آهنگ و صف پخش (Compositor-Only و مستقل از AnimatePresence) */
-@keyframes miniEqScale1 {
+/* # اکولایزر مینیاتوری متقارن و مرکزچین (Compositor-Only و مستقل از AnimatePresence) */
+@keyframes miniEqSymEdge {
   0%, 100% { transform: scaleY(0.28); }
-  25% { transform: scaleY(0.96); }
-  55% { transform: scaleY(0.36); }
-  80% { transform: scaleY(0.82); }
+  30% { transform: scaleY(0.68); }
+  62% { transform: scaleY(0.36); }
+  84% { transform: scaleY(0.56); }
 }
 
-@keyframes miniEqScale2 {
-  0%, 100% { transform: scaleY(0.64); }
-  22% { transform: scaleY(0.26); }
+@keyframes miniEqSymMid {
+  0%, 100% { transform: scaleY(0.54); }
+  25% { transform: scaleY(0.92); }
+  52% { transform: scaleY(0.4); }
+  78% { transform: scaleY(0.84); }
+}
+
+@keyframes miniEqSymCenter {
+  0%, 100% { transform: scaleY(0.88); }
+  22% { transform: scaleY(0.46); }
   48% { transform: scaleY(1); }
-  74% { transform: scaleY(0.44); }
-  90% { transform: scaleY(0.88); }
-}
-
-@keyframes miniEqScale3 {
-  0%, 100% { transform: scaleY(0.42); }
-  28% { transform: scaleY(0.88); }
-  52% { transform: scaleY(0.3); }
-  78% { transform: scaleY(0.94); }
+  74% { transform: scaleY(0.58); }
+  90% { transform: scaleY(0.96); }
 }
 
 .mini-eq-bar {
-  transform-origin: bottom center;
+  transform-origin: center;
   will-change: transform;
-  transition: transform 0.2s ease;
+  transition: transform 0.22s ease;
 }
 
-.mini-eq-bar-1 { animation: miniEqScale1 0.72s ease-in-out infinite; }
-.mini-eq-bar-2 { animation: miniEqScale2 0.62s ease-in-out infinite; }
-.mini-eq-bar-3 { animation: miniEqScale3 0.78s ease-in-out infinite; }
+.mini-eq-bar-sym-edge-a { animation: miniEqSymEdge 0.78s ease-in-out infinite; }
+.mini-eq-bar-sym-mid-a { animation: miniEqSymMid 0.64s ease-in-out -0.18s infinite; }
+.mini-eq-bar-sym-center { animation: miniEqSymCenter 0.58s ease-in-out -0.08s infinite; }
+.mini-eq-bar-sym-mid-b { animation: miniEqSymMid 0.68s ease-in-out -0.34s infinite; }
+.mini-eq-bar-sym-edge-b { animation: miniEqSymEdge 0.82s ease-in-out -0.26s infinite; }
 
 /* # نشانگر بارگذاری شعاعی */
 @keyframes activityIndicatorFadeIn {

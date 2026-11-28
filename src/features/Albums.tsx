@@ -344,7 +344,7 @@ export const Albums: React.FC<AlbumsProps> = ({
             style={{
               flex: 1,
               width: '100%',
-              padding: 'clamp(12px, 2vw, 24px) clamp(16px, 3.2vw, 36px) 116px',
+              padding: 'clamp(10px, 2vw, 24px) clamp(12px, 3vw, 36px) 108px',
               direction: isRTL ? 'rtl' : 'ltr',
               boxSizing: 'border-box',
             }}
@@ -412,7 +412,8 @@ export const Albums: React.FC<AlbumsProps> = ({
                       display: 'flex',
                       alignItems: 'center',
                       height: '36px',
-                      width: 'clamp(175px, 24vw, 230px)',
+                      width: 'min(100%, clamp(150px, 24vw, 230px))',
+                      flex: '1 1 150px',
                       backgroundColor: theme.colors.surface,
                       border: `1px solid ${theme.colors.border}`,
                       borderRadius: theme.radius.md,
@@ -623,7 +624,7 @@ export const Albums: React.FC<AlbumsProps> = ({
               <div
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fill, minmax(clamp(150px, 19vw, 188px), 1fr))',
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, clamp(136px, 21vw, 186px)), 1fr))',
                   gap: gridGap,
                 }}
               >
@@ -765,10 +766,10 @@ export const Albums: React.FC<AlbumsProps> = ({
                           <div
                             style={{
                               position: 'absolute',
-                              bottom: '10px',
-                              insetInlineStart: '10px',
-                              width: '34px',
-                              height: '34px',
+                              bottom: '8px',
+                              insetInlineStart: '8px',
+                              width: '30px',
+                              height: '30px',
                               borderRadius: '50%',
                               backgroundColor: 'rgba(0, 0, 0, 0.68)',
                               border: '1px solid rgba(255, 255, 255, 0.22)',
