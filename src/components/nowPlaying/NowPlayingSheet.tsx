@@ -163,6 +163,8 @@ export const NowPlayingSheet = memo(({
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
+                    padding: 0,
+                    lineHeight: 0,
                     color: '#ffffff',
                     transition: 'background-color 0.2s, scale 0.2s cubic-bezier(0.22, 1, 0.36, 1)',
                   }}
@@ -348,7 +350,7 @@ export const NowPlayingSheet = memo(({
                   color: activeTab === 'artwork' ? '#ffffff' : 'rgba(255, 255, 255, 0.45)',
                   fontSize: '0.8125rem',
                   fontWeight: '600',
-                  transition: 'all 0.2s',
+                  transition: 'background-color 0.18s ease, color 0.18s ease',
                 }}
               >
                 <Disc size={17} />
@@ -370,7 +372,7 @@ export const NowPlayingSheet = memo(({
                   color: activeTab === 'queue' ? '#ffffff' : 'rgba(255, 255, 255, 0.45)',
                   fontSize: '0.8125rem',
                   fontWeight: '600',
-                  transition: 'all 0.2s',
+                  transition: 'background-color 0.18s ease, color 0.18s ease',
                 }}
               >
                 <ListMusic size={17} />

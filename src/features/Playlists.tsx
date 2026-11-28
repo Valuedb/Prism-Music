@@ -146,6 +146,8 @@ const PlaylistMenuButton = ({
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
+        padding: 0,
+        lineHeight: 0,
         backgroundColor: defaultBg,
         border: 'none',
         color: theme.colors.textSecondary,
@@ -904,16 +906,22 @@ const SmartPlaylistCard = ({
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
+              padding: 0,
+              lineHeight: 0,
               cursor: 'pointer',
               boxShadow: playHovered
                 ? `0 0 12px ${theme.colors.primary}`
                 : '0 2px 8px rgba(0,0,0,0.2)',
-              transform: playHovered ? 'scale(1.06)' : 'scale(1)',
-              transition: 'all 0.18s',
+              opacity: playHovered ? 0.92 : 1,
+              transition: 'box-shadow 0.18s ease, opacity 0.18s ease, background-color 0.18s ease',
               flexShrink: 0,
             }}
           >
-            <Play size={14} fill={theme.colors.onPrimary || '#ffffff'} />
+            <Play
+              size={14}
+              fill={theme.colors.onPrimary || '#ffffff'}
+              style={{ marginLeft: '1.5px', display: 'block' }}
+            />
           </button>
         ) : (
           <div style={{ color: theme.colors.textSecondary, opacity: 0.55 }}>
@@ -1282,22 +1290,27 @@ export const Playlists = ({
               defaultSortBy="default"
               headerActions={
                 <button
+                  type="button"
                   onClick={() => {
                     setAddSongTargetId(activePlaylist.id);
                     setAddSongOpen(true);
                   }}
                   style={{
-                    display: 'flex',
+                    display: 'inline-flex',
                     alignItems: 'center',
+                    justifyContent: 'center',
                     gap: '6px',
-                    padding: '7px 14px',
-                    borderRadius: theme.radius.md,
+                    height: '34px',
+                    padding: '0 12px',
+                    borderRadius: theme.radius.md || '10px',
                     border: `1px solid ${theme.colors.border}`,
                     backgroundColor: theme.colors.surface,
                     color: theme.colors.textPrimary,
                     cursor: 'pointer',
-                    fontWeight: '600',
+                    fontWeight: 600,
                     fontSize: '0.8125rem',
+                    boxSizing: 'border-box',
+                    whiteSpace: 'nowrap',
                     transition: 'background-color 0.15s ease, border-color 0.15s ease',
                   }}
                   onMouseEnter={(e) => {
@@ -1505,7 +1518,7 @@ export const Playlists = ({
           {t.myPlaylists || 'پلی‌لیست‌های من'}
         </h2>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           <div
             style={{
               display: 'flex',

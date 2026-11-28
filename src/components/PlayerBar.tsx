@@ -62,6 +62,7 @@ interface PlayerBarProps {
   onShuffleQueue?: () => void;
   playlists?: Playlist[];
   onAddSongToPlaylist?: (playlistId: string, song: Song) => void;
+  onAddSongsToPlaylist?: (playlistId: string, songs: Song[]) => void;
   onCreatePlaylist?: (name: string, songs: Song[]) => void;
   onSelectTabIndex?: (index: number) => void;
   onOpenSettings?: () => void;
@@ -128,6 +129,7 @@ export const PlayerBar = ({
   onShuffleQueue,
   playlists = [],
   onAddSongToPlaylist,
+  onAddSongsToPlaylist,
   onCreatePlaylist,
   onSelectTabIndex,
   onOpenSettings,
@@ -996,6 +998,9 @@ export const PlayerBar = ({
           onReorderQueue={reorderQueue}
           onClearQueue={() => onClearQueue?.()}
           onShuffleQueue={() => onShuffleQueue?.()}
+          playlists={playlists}
+          onAddSongToPlaylist={onAddSongToPlaylist}
+          onAddSongsToPlaylist={onAddSongsToPlaylist}
           onCreatePlaylist={onCreatePlaylist}
           theme={theme}
           t={t}
@@ -1115,7 +1120,7 @@ export const PlayerBar = ({
           style={{
             display: 'flex',
             alignItems: 'center',
-            gap: isMobile ? '2px' : isCompactDesktop ? '14px' : '24px',
+            gap: isMobile ? '2px' : isCompactDesktop ? '12px' : '18px',
           }}
         >
           {!isMobile && (
@@ -1283,7 +1288,7 @@ export const PlayerBar = ({
             display: 'flex',
             justifyContent: 'flex-end',
             alignItems: 'center',
-            gap: '6px',
+            gap: '4px',
           }}
         >
           <div
@@ -1568,6 +1573,7 @@ export const PlayerBar = ({
         onShuffleQueue={onShuffleQueue}
         playlists={playlists}
         onAddSongToPlaylist={onAddSongToPlaylist}
+        onAddSongsToPlaylist={onAddSongsToPlaylist}
         onCreatePlaylist={onCreatePlaylist}
         onToggleFavorite={onToggleFavorite}
         onUpdateSong={onUpdateSong}

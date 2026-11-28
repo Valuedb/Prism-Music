@@ -1,5 +1,6 @@
-import type { DesktopPickedFile, DesktopFolderScanResult } from '../types';
+import type { DesktopPickedFile, DesktopFolderScanResult, WriteSongTagsPayload, WriteSongTagsResult } from '../types';
 import { isIgnoredFolderName } from './smartLibraryScanner';
+import { rewriteAudioFileTags } from './audioTagWriter';
 
 interface TauriFileFilter {
   name: string;
@@ -26,6 +27,11 @@ interface TauriFsDirEntry {
 interface TauriFsAPI {
   readFile?: (path: string) => Promise<Uint8Array>;
   readBinaryFile?: (path: string) => Promise<Uint8Array>;
+  writeFile?: (path: string, data: Uint8Array) => Promise<void>;
+  writeBinaryFile?: (
+    pathOrOptions: string | { path: string; contents: Uint8Array },
+    data?: Uint8Array
+  ) => Promise<void>;
   readDir?: (path: string, options?: { recursive?: boolean }) => Promise<TauriFsDirEntry[]>;
   exists?: (path: string) => Promise<boolean>;
 }
@@ -173,6 +179,72 @@ export const initTauriDesktopBridge = (): void => {
     }
   };
 
+  const writeFileBytes = async (
+    filePath: string,
+    bytes: Uint8Array
+  ): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      if (typeof fs.writeFile === 'function') {
+        await fs.writeFile(filePath, bytes);
+        return { ok: true };
+      }
+      if (typeof fs.writeBinaryFile === 'function') {
+        if (fs.writeBinaryFile.length >= 2) {
+          await fs.writeBinaryFile(filePath, bytes);
+        } else {
+          await fs.writeBinaryFile({ path: filePath, contents: bytes });
+        }
+        return { ok: true };
+      }
+      return { ok: false, error: 'Tauri fs write API is not available' };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  };
+
+  const canWriteFile =
+    typeof fs.writeFile === 'function' || typeof fs.writeBinaryFile === 'function';
+
+  const writeSongTags = async (payload: WriteSongTagsPayload): Promise<WriteSongTagsResult> => {
+    if (!canWriteFile) {
+      return {
+        ok: false,
+        code: 'WRITE_API_UNAVAILABLE',
+        error: 'Filesystem write permission is not enabled in this desktop build.',
+      };
+    }
+    const existingBytes = await readFileBytes(payload.filePath);
+    if (!existingBytes || existingBytes.byteLength === 0) {
+      return {
+        ok: false,
+        code: 'FILE_READ_FAILED',
+        error: 'Could not read the original audio file from disk.',
+      };
+    }
+    let updatedBytes: Uint8Array;
+    try {
+      updatedBytes = rewriteAudioFileTags(existingBytes, payload.filePath, payload);
+    } catch (err) {
+      return {
+        ok: false,
+        code: 'TAG_ENCODE_FAILED',
+        error: err instanceof Error ? err.message : 'Failed to encode audio tags.',
+      };
+    }
+    const writeResult = await writeFileBytes(payload.filePath, updatedBytes);
+    if (!writeResult.ok) {
+      return {
+        ok: false,
+        code: 'FILE_WRITE_FAILED',
+        error: writeResult.error || 'Could not write updated tags to disk.',
+      };
+    }
+    return { ok: true };
+  };
+
   const scanFolder = async (folderPath: string): Promise<DesktopFolderScanResult | null> => {
     if (!fs.readDir) return null;
     try {
@@ -267,14 +339,30 @@ export const initTauriDesktopBridge = (): void => {
     }
   };
 
+  let focusPollBound = false;
+  const handleWindowResumePoll = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    void pollWatchedFolders();
+  };
+
   const ensureWatchLoop = () => {
     if (watchedPaths.length > 0 && watchTimerId === null) {
       watchTimerId = window.setInterval(() => {
         void pollWatchedFolders();
-      }, 5000);
+      }, 3500);
+      if (!focusPollBound) {
+        focusPollBound = true;
+        window.addEventListener('focus', handleWindowResumePoll);
+        document.addEventListener('visibilitychange', handleWindowResumePoll);
+      }
     } else if (watchedPaths.length === 0 && watchTimerId !== null) {
       window.clearInterval(watchTimerId);
       watchTimerId = null;
+      if (focusPollBound) {
+        focusPollBound = false;
+        window.removeEventListener('focus', handleWindowResumePoll);
+        document.removeEventListener('visibilitychange', handleWindowResumePoll);
+      }
     }
   };
 
@@ -282,6 +370,7 @@ export const initTauriDesktopBridge = (): void => {
     platform: isWindowsDesktop() ? 'win32' : 'desktop',
     isDesktop: true,
     readFileBytes,
+    writeSongTags: canWriteFile ? writeSongTags : undefined,
     pickAudioFiles: async () => {
       const selected = await dialog.open?.({
         multiple: true,

@@ -130,24 +130,24 @@ export const QueueList = memo(({
             onClick={() => onRemoveFromQueue(index)}
             title={t.deleteSong || 'Remove'}
             style={{
-              background: 'none',
+              background: 'transparent',
               border: 'none',
               cursor: 'pointer',
               padding: '6px',
               borderRadius: '50%',
-              color: 'rgba(255, 255, 255, 0.4)',
+              color: 'rgba(255, 255, 255, 0.45)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              transition: 'color 0.2s, transform 0.2s',
+              transition: 'color 0.16s ease, background-color 0.16s ease',
             }}
             onMouseEnter={(e) => {
               e.currentTarget.style.color = '#ff453a';
-              e.currentTarget.style.transform = 'scale(1.15)';
+              e.currentTarget.style.backgroundColor = 'rgba(255, 69, 58, 0.14)';
             }}
             onMouseLeave={(e) => {
-              e.currentTarget.style.color = 'rgba(255, 255, 255, 0.4)';
-              e.currentTarget.style.transform = 'scale(1)';
+              e.currentTarget.style.color = 'rgba(255, 255, 255, 0.45)';
+              e.currentTarget.style.backgroundColor = 'transparent';
             }}
           >
             <Trash2 size={16} />

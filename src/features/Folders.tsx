@@ -20,6 +20,10 @@ import {
   RefreshCw,
   Unlink,
   Sparkles,
+  Search,
+  X,
+  ChevronDown,
+  AlertCircle,
 } from 'lucide-react';
 import type { LibraryScanProgress, LinkedFolder, Song, Playlist } from '../types';
 import { AllSongs } from './AllSongs';
@@ -65,6 +69,9 @@ interface FoldersProps {
   onLinkDesktopFolder?: (folder: LinkedFolder) => void;
   linkedFolders?: LinkedFolder[];
   scanProgress?: LibraryScanProgress | null;
+  folderSyncStatus?: Record<string, 'synced' | 'needs-permission' | 'missing'>;
+  autoSyncFeedback?: { count: number; folderName?: string; token: number } | null;
+  onDismissAutoSyncFeedback?: () => void;
   onAddFolderLocation?: (options?: {
     allowAutoPlay?: boolean;
     fallbackFolder?: string;
@@ -74,7 +81,10 @@ interface FoldersProps {
     | { status: 'fallback-needed' }
   >;
   onLinkDefaultMusicFolder?: () => Promise<{ addedCount: number; folderName?: string }>;
-  onSyncLinkedFolder?: (folder: LinkedFolder) => Promise<{ addedCount: number; missing?: boolean }>;
+  onSyncLinkedFolder?: (
+    folder: LinkedFolder
+  ) => Promise<{ addedCount: number; missing?: boolean; needsPermission?: boolean }>;
+  onSyncAllLinkedFolders?: () => Promise<{ addedCount: number }>;
   onUnlinkLinkedFolder?: (folderPathOrId: string) => void;
   onImportBrowserDirectoryFiles?: (
     files: File[],
@@ -185,9 +195,13 @@ export const Folders: React.FC<FoldersProps> = ({
   onLinkDesktopFolder,
   linkedFolders = [],
   scanProgress = null,
+  folderSyncStatus = {},
+  autoSyncFeedback = null,
+  onDismissAutoSyncFeedback,
   onAddFolderLocation,
   onLinkDefaultMusicFolder,
   onSyncLinkedFolder,
+  onSyncAllLinkedFolders,
   onUnlinkLinkedFolder,
   onImportBrowserDirectoryFiles,
 }) => {
@@ -195,6 +209,8 @@ export const Folders: React.FC<FoldersProps> = ({
     initialFolder ? initialFolder.id : null
   );
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
+  const [folderQuery, setFolderQuery] = useState('');
+  const [locationsExpanded, setLocationsExpanded] = useState(true);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [ctxMenu, setCtxMenu] = useState<{
     folder: FolderEntry;
@@ -202,8 +218,17 @@ export const Folders: React.FC<FoldersProps> = ({
   } | null>(null);
   const activeMenuId = ctxMenu?.folder.id ?? null;
   const [isImporting, setIsImporting] = useState(false);
+  const [isSyncingAll, setIsSyncingAll] = useState(false);
   const [syncingFolderId, setSyncingFolderId] = useState<string | null>(null);
   const [defaultMusicFolder, setDefaultMusicFolder] = useState<{ path: string; name: string } | null>(null);
+  const [nowTimestamp, setNowTimestamp] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNowTimestamp(Date.now());
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (initialFolder) {
@@ -310,13 +335,36 @@ export const Folders: React.FC<FoldersProps> = ({
     return entries;
   }, [songs, customFolders, uncategorizedLabel]);
 
+  const filteredFolders = useMemo(() => {
+    const q = folderQuery.trim().toLowerCase();
+    if (!q) return folders;
+    return folders.filter((f) => f.name.toLowerCase().includes(q));
+  }, [folders, folderQuery]);
+
   const activeFolder = useMemo(
     () => (selectedFolderId ? folders.find((f) => f.id === selectedFolderId) || null : null),
     [selectedFolderId, folders]
   );
 
   const isDesktopApp = isDesktopRuntime();
-  const isScanning = isImporting || Boolean(scanProgress);
+  const isScanning = isImporting || isSyncingAll || Boolean(scanProgress);
+  const needsPermissionFolders = useMemo(
+    () =>
+      linkedFolders.filter((loc) => {
+        const key = loc.id || loc.path;
+        return folderSyncStatus[key] === 'needs-permission';
+      }),
+    [linkedFolders, folderSyncStatus]
+  );
+  const hasAutoWatchFolders = useMemo(
+    () =>
+      linkedFolders.some((loc) => {
+        const isDesk =
+          loc.sourceType === 'desktop' || (!loc.sourceType && !loc.path.startsWith('browser-'));
+        return isDesk || loc.sourceType === 'browser-handle';
+      }),
+    [linkedFolders]
+  );
   const hasLinkedDefaultMusic = useMemo(
     () =>
       Boolean(
@@ -417,12 +465,22 @@ export const Folders: React.FC<FoldersProps> = ({
   };
 
   const handleSyncLocation = async (folder: LinkedFolder) => {
-    if (!onSyncLinkedFolder || syncingFolderId) return;
+    if (!onSyncLinkedFolder || syncingFolderId || isSyncingAll) return;
     setSyncingFolderId(folder.id);
     try {
       await onSyncLinkedFolder(folder);
     } finally {
       setSyncingFolderId(null);
+    }
+  };
+
+  const handleSyncAll = async () => {
+    if (!onSyncAllLinkedFolders || isScanning || Boolean(syncingFolderId)) return;
+    setIsSyncingAll(true);
+    try {
+      await onSyncAllLinkedFolders();
+    } finally {
+      setIsSyncingAll(false);
     }
   };
 
@@ -544,71 +602,6 @@ export const Folders: React.FC<FoldersProps> = ({
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
             style={{ flex: 1, width: '100%', display: 'flex', flexDirection: 'column' }}
           >
-            {!activeFolder.isUncategorized && (
-              <div
-                style={{
-                  maxWidth: '1400px',
-                  margin: '0 auto',
-                  width: '100%',
-                  boxSizing: 'border-box',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'flex-end',
-                  gap: '10px',
-                  padding: '12px clamp(16px, 3.2vw, 36px) 0',
-                  flexWrap: 'wrap',
-                }}
-              >
-                <button
-                  type="button"
-                  onClick={() => openAddSongsModal(activeFolder.name)}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    padding: '7px 14px',
-                    borderRadius: theme.radius.md,
-                    border: `1px solid ${theme.colors.border}`,
-                    backgroundColor: theme.colors.surface,
-                    color: theme.colors.textPrimary,
-                    cursor: 'pointer',
-                    fontSize: '0.8125rem',
-                    fontWeight: 600,
-                  }}
-                >
-                  <Plus size={15} />
-                  <span>{t.addSong || 'افزودن آهنگ'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleTriggerImportFolder}
-                  disabled={isScanning}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    padding: '7px 14px',
-                    borderRadius: theme.radius.md,
-                    border: 'none',
-                    backgroundColor: theme.colors.primary,
-                    color: theme.colors.onPrimary || '#ffffff',
-                    cursor: isScanning ? 'not-allowed' : 'pointer',
-                    fontSize: '0.8125rem',
-                    fontWeight: 600,
-                    opacity: isScanning ? 0.65 : 1,
-                  }}
-                >
-                  <FolderUp size={15} />
-                  <span>
-                    {isScanning
-                      ? (t.smartAnalyzingTitle || t.loading || 'در حال آنالیز...')
-                      : (t.addFolderLocation || t.importFolder || 'انتخاب محل فولدر')}
-                  </span>
-                </button>
-              </div>
-            )}
-
             <AllSongs
               songs={activeFolder.songs}
               playlists={playlists}
@@ -631,6 +624,67 @@ export const Folders: React.FC<FoldersProps> = ({
               glassCardCovers={glassCardCovers}
               onBulkDeleteSongs={onBulkDeleteSongs}
               confirmBeforeDelete={confirmBeforeDelete}
+              headerActions={
+                !activeFolder.isUncategorized ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => openAddSongsModal(activeFolder.name)}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '6px',
+                        height: '34px',
+                        padding: '0 12px',
+                        borderRadius: theme.radius.md || '10px',
+                        border: `1px solid ${theme.colors.border}`,
+                        backgroundColor: theme.colors.surface,
+                        color: theme.colors.textPrimary,
+                        cursor: 'pointer',
+                        fontSize: '0.8125rem',
+                        fontWeight: 600,
+                        boxSizing: 'border-box',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      <Plus size={15} />
+                      <span>{t.addSong || 'افزودن آهنگ'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleTriggerImportFolder}
+                      disabled={isScanning}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '6px',
+                        height: '34px',
+                        padding: '0 12px',
+                        borderRadius: theme.radius.md || '10px',
+                        border: `1px solid ${theme.colors.border}`,
+                        backgroundColor: theme.colors.surface,
+                        color: theme.colors.textPrimary,
+                        cursor: isScanning ? 'not-allowed' : 'pointer',
+                        fontSize: '0.8125rem',
+                        fontWeight: 600,
+                        boxSizing: 'border-box',
+                        whiteSpace: 'nowrap',
+                        opacity: isScanning ? 0.65 : 1,
+                      }}
+                    >
+                      <FolderUp size={15} />
+                      <span>
+                        {isScanning
+                          ? (t.smartAnalyzingTitle || t.loading || 'در حال آنالیز...')
+                          : (t.addFolderLocation || t.importFolder || 'انتخاب محل فولدر')}
+                      </span>
+                    </button>
+                  </>
+                ) : undefined
+              }
             />
           </motion.div>
         ) : (
@@ -659,21 +713,71 @@ export const Folders: React.FC<FoldersProps> = ({
           justifyContent: 'space-between',
           alignItems: 'center',
           gap: '14px',
-          marginBottom: '20px',
+          marginBottom: '18px',
         }}
       >
         <div>
-          <h1
-            style={{
-              fontSize: 'clamp(1.5rem, 3.5vw, 2rem)',
-              fontWeight: '800',
-              color: theme.colors.textPrimary,
-              margin: 0,
-              letterSpacing: '-0.4px',
-            }}
-          >
-            {t.foldersTitle || t.folders || 'پوشه‌بندی'}
-          </h1>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            <h1
+              style={{
+                fontSize: 'clamp(1.5rem, 3.5vw, 2rem)',
+                fontWeight: '800',
+                color: theme.colors.textPrimary,
+                margin: 0,
+                letterSpacing: '-0.4px',
+              }}
+            >
+              {t.foldersTitle || t.folders || 'پوشه‌بندی'}
+            </h1>
+            {linkedFolders.length > 0 && hasAutoWatchFolders && (
+              needsPermissionFolders.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => void handleSyncLocation(needsPermissionFolders[0])}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '4px 10px',
+                    borderRadius: '999px',
+                    border: '1px solid rgba(245, 158, 11, 0.45)',
+                    backgroundColor: 'rgba(245, 158, 11, 0.14)',
+                    color: '#f59e0b',
+                    fontSize: '0.75rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <AlertCircle size={13} />
+                  <span>{t.needsPermissionBadge || 'نیاز به تایید دسترسی'}</span>
+                </button>
+              ) : (
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '4px 10px',
+                    borderRadius: '999px',
+                    backgroundColor: 'rgba(52, 199, 89, 0.14)',
+                    color: '#34C759',
+                    fontSize: '0.75rem',
+                    fontWeight: 600,
+                  }}
+                >
+                  <span
+                    style={{
+                      width: '7px',
+                      height: '7px',
+                      borderRadius: '50%',
+                      backgroundColor: '#34C759',
+                    }}
+                  />
+                  <span>{t.autoWatchStatusActive || 'پایش خودکار فعال'}</span>
+                </span>
+              )
+            )}
+          </div>
           <div
             style={{
               marginTop: '4px',
@@ -686,7 +790,72 @@ export const Folders: React.FC<FoldersProps> = ({
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          {folders.length > 0 && (
+            <div
+              style={{
+                position: 'relative',
+                display: 'flex',
+                alignItems: 'center',
+                minWidth: '175px',
+              }}
+            >
+              <Search
+                size={15}
+                color={theme.colors.textSecondary}
+                style={{
+                  position: 'absolute',
+                  insetInlineStart: '11px',
+                  pointerEvents: 'none',
+                }}
+              />
+              <input
+                type="text"
+                value={folderQuery}
+                onChange={(e) => setFolderQuery(e.target.value)}
+                placeholder={t.searchFolders || 'جستجوی پوشه...'}
+                style={{
+                  width: '100%',
+                  boxSizing: 'border-box',
+                  padding: '8px 30px 8px 32px',
+                  paddingInlineStart: '32px',
+                  paddingInlineEnd: folderQuery ? '28px' : '12px',
+                  borderRadius: theme.radius.md,
+                  border: `1px solid ${theme.colors.border}`,
+                  backgroundColor: theme.colors.surface,
+                  color: theme.colors.textPrimary,
+                  fontSize: '0.8125rem',
+                  outline: 'none',
+                }}
+              />
+              {folderQuery && (
+                <button
+                  type="button"
+                  onClick={() => setFolderQuery('')}
+                  aria-label={t.clearSearch || 'Clear'}
+                  style={{
+                    position: 'absolute',
+                    insetInlineEnd: '7px',
+                    width: '20px',
+                    height: '20px',
+                    borderRadius: '50%',
+                    border: 'none',
+                    backgroundColor: 'transparent',
+                    color: theme.colors.textSecondary,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    padding: 0,
+                    lineHeight: 0,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <X size={13} />
+                </button>
+              )}
+            </div>
+          )}
+
           {/* سوییچ گرید/لیست */}
           <div
             style={{
@@ -731,6 +900,37 @@ export const Folders: React.FC<FoldersProps> = ({
             </button>
           </div>
 
+          {linkedFolders.length > 0 && onSyncAllLinkedFolders && (
+            <button
+              type="button"
+              onClick={() => void handleSyncAll()}
+              disabled={isScanning || Boolean(syncingFolderId)}
+              title={t.syncAllFolders || 'بررسی پوشه‌ها'}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '8px 13px',
+                borderRadius: theme.radius.md,
+                border: `1px solid ${theme.colors.border}`,
+                backgroundColor: theme.colors.surface,
+                color: theme.colors.textPrimary,
+                cursor: isScanning || Boolean(syncingFolderId) ? 'not-allowed' : 'pointer',
+                fontSize: '0.8125rem',
+                fontWeight: 600,
+                whiteSpace: 'nowrap',
+                opacity: isScanning || Boolean(syncingFolderId) ? 0.65 : 1,
+              }}
+            >
+              <RefreshCw
+                size={15}
+                color={theme.colors.primary}
+                style={isSyncingAll ? { animation: 'spin 1s linear infinite' } : undefined}
+              />
+              <span>{t.syncAllFolders || 'بررسی پوشه‌ها'}</span>
+            </button>
+          )}
+
           {/* دکمه ساخت فولدر */}
           <button
             type="button"
@@ -738,19 +938,19 @@ export const Folders: React.FC<FoldersProps> = ({
             style={{
               display: 'flex',
               alignItems: 'center',
-              gap: '7px',
-              padding: '9px 15px',
+              gap: '6px',
+              padding: '8px 13px',
               borderRadius: theme.radius.md,
               border: `1px solid ${theme.colors.border}`,
               backgroundColor: theme.colors.surface,
               color: theme.colors.textPrimary,
               cursor: 'pointer',
-              fontSize: '0.8438rem',
+              fontSize: '0.8125rem',
               fontWeight: 600,
               whiteSpace: 'nowrap',
             }}
           >
-            <FolderPlus size={16} color={theme.colors.primary} />
+            <FolderPlus size={15} color={theme.colors.primary} />
             <span>{t.createFolder || 'ساخت پوشه'}</span>
           </button>
 
@@ -763,8 +963,8 @@ export const Folders: React.FC<FoldersProps> = ({
               style={{
                 display: 'flex',
                 alignItems: 'center',
-                gap: '7px',
-                padding: '9px 14px',
+                gap: '6px',
+                padding: '8px 13px',
                 borderRadius: theme.radius.md,
                 border: `1px solid ${theme.colors.border}`,
                 backgroundColor: theme.colors.surface,
@@ -781,7 +981,7 @@ export const Folders: React.FC<FoldersProps> = ({
             </button>
           )}
 
-          {/* دکمه انتخاب محل فولدر برای آنالیز هوشمند */}
+          {/* دکمه انتخاب محل فولدر برای آنالیز و پایش هوشمند */}
           <button
             type="button"
             onClick={handleTriggerImportFolder}
@@ -790,20 +990,20 @@ export const Folders: React.FC<FoldersProps> = ({
               display: 'flex',
               alignItems: 'center',
               gap: '7px',
-              padding: '9px 16px',
+              padding: '8px 15px',
               borderRadius: theme.radius.md,
               border: 'none',
               backgroundColor: theme.colors.primary,
               color: theme.colors.onPrimary || '#ffffff',
               cursor: isScanning ? 'not-allowed' : 'pointer',
-              fontSize: '0.8438rem',
+              fontSize: '0.8125rem',
               fontWeight: 700,
               whiteSpace: 'nowrap',
               boxShadow: `0 2px 10px ${theme.colors.primary}44`,
               opacity: isScanning ? 0.65 : 1,
             }}
           >
-            <FolderUp size={16} />
+            <FolderUp size={15} />
             <span>
               {isScanning
                 ? (t.smartAnalyzingTitle || t.loading || 'در حال آنالیز...')
@@ -812,6 +1012,57 @@ export const Folders: React.FC<FoldersProps> = ({
           </button>
         </div>
       </div>
+
+      {/* اعلان خودکار افزودن آهنگ‌های جدید */}
+      <AnimatePresence>
+        {autoSyncFeedback && autoSyncFeedback.count > 0 && (
+          <motion.div
+            key={`auto-sync-feedback-${autoSyncFeedback.token}`}
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.2 }}
+            style={{
+              marginBottom: '14px',
+              padding: '10px 14px',
+              borderRadius: '14px',
+              backgroundColor: 'rgba(52, 199, 89, 0.14)',
+              border: '1px solid rgba(52, 199, 89, 0.38)',
+              color: theme.colors.textPrimary,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '12px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.8438rem', fontWeight: 600 }}>
+              <Sparkles size={15} color="#34C759" />
+              <span>
+                +{autoSyncFeedback.count}{' '}
+                {t.autoAddedSongsBanner || 'آهنگ جدید به‌صورت خودکار شناسایی و اضافه شد'}
+                {autoSyncFeedback.folderName ? ` (${autoSyncFeedback.folderName})` : ''}
+              </span>
+            </div>
+            {onDismissAutoSyncFeedback && (
+              <button
+                type="button"
+                onClick={onDismissAutoSyncFeedback}
+                aria-label={t.close || 'Close'}
+                style={{
+                  border: 'none',
+                  background: 'transparent',
+                  color: theme.colors.textSecondary,
+                  cursor: 'pointer',
+                  display: 'flex',
+                  padding: '2px',
+                }}
+              >
+                <X size={15} />
+              </button>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* بنر زنده آنالیز هوشمند کتابخانه */}
       <AnimatePresence>
@@ -926,12 +1177,12 @@ export const Folders: React.FC<FoldersProps> = ({
         )}
       </AnimatePresence>
 
-      {/* نوار مسیرهای موسیقی متصل */}
+      {/* نوار مسیرهای موسیقی متصل با وضعیت پایش خودکار */}
       {linkedFolders.length > 0 && (
         <div
           style={{
             marginBottom: '20px',
-            padding: '14px 16px',
+            padding: '12px 16px',
             borderRadius: theme.radius.lg || '18px',
             backgroundColor: theme.colors.surface,
             backdropFilter: 'blur(22px) saturate(170%)',
@@ -940,12 +1191,22 @@ export const Folders: React.FC<FoldersProps> = ({
           }}
         >
           <div
+            onClick={() => setLocationsExpanded((prev) => !prev)}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setLocationsExpanded((prev) => !prev);
+              }
+            }}
             style={{
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
               gap: '10px',
-              marginBottom: '10px',
+              marginBottom: locationsExpanded ? '12px' : 0,
+              cursor: 'pointer',
               flexWrap: 'wrap',
             }}
           >
@@ -964,182 +1225,272 @@ export const Folders: React.FC<FoldersProps> = ({
                 ({linkedFolders.length})
               </span>
             </div>
-            <span style={{ fontSize: '0.75rem', color: theme.colors.textSecondary }}>
-              {t.browserFolderHint || ''}
-            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <span style={{ fontSize: '0.75rem', color: theme.colors.textSecondary }}>
+                {t.autoSyncEnabledHint ||
+                  'فایل‌های جدید اضافه شده به این پوشه‌ها به‌صورت خودکار بررسی و به برنامه اضافه می‌شوند.'}
+              </span>
+              <ChevronDown
+                size={16}
+                color={theme.colors.textSecondary}
+                style={{
+                  transform: locationsExpanded ? 'rotate(180deg)' : 'rotate(0deg)',
+                  transition: 'transform 0.2s ease',
+                  flexShrink: 0,
+                }}
+              />
+            </div>
           </div>
 
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))',
-              gap: '10px',
-            }}
-          >
-            {linkedFolders.map((loc) => {
-              const isDesktopLoc =
-                loc.sourceType === 'desktop' || (!loc.sourceType && !loc.path.startsWith('browser-'));
-              const isSyncingThis = syncingFolderId === loc.id;
-              return (
-                <div
-                  key={loc.id}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '10px',
-                    padding: '9px 12px',
-                    borderRadius: '12px',
-                    backgroundColor: theme.isDark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.03)',
-                    border: `1px solid ${theme.colors.border}`,
-                    minWidth: 0,
-                  }}
-                >
+          {locationsExpanded && (
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(275px, 1fr))',
+                gap: '10px',
+              }}
+            >
+              {linkedFolders.map((loc) => {
+                const locationKey = loc.id || loc.path;
+                const isDesktopLoc =
+                  loc.sourceType === 'desktop' || (!loc.sourceType && !loc.path.startsWith('browser-'));
+                const isPersistentBrowserHandle = loc.sourceType === 'browser-handle';
+                const status = folderSyncStatus[locationKey];
+                const isSyncingThis = syncingFolderId === loc.id;
+                const syncTimeText = loc.lastSyncedAt
+                  ? nowTimestamp - loc.lastSyncedAt < 60000
+                    ? t.justNowLabel || 'لحظاتی پیش'
+                    : new Date(loc.lastSyncedAt).toLocaleTimeString(isRTL ? 'fa-IR' : 'en-US', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })
+                  : null;
+
+                return (
                   <div
+                    key={locationKey}
                     style={{
-                      width: '32px',
-                      height: '32px',
-                      borderRadius: '9px',
-                      backgroundColor: withAlpha(theme.colors.primary, 0.14),
-                      color: theme.colors.primary,
                       display: 'flex',
                       alignItems: 'center',
-                      justifyContent: 'center',
-                      flexShrink: 0,
+                      gap: '10px',
+                      padding: '10px 12px',
+                      borderRadius: '12px',
+                      backgroundColor: theme.isDark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.03)',
+                      border:
+                        status === 'needs-permission'
+                          ? '1px solid rgba(245, 158, 11, 0.45)'
+                          : status === 'missing'
+                          ? '1px solid rgba(255, 69, 58, 0.4)'
+                          : `1px solid ${theme.colors.border}`,
+                      minWidth: 0,
                     }}
                   >
-                    <Folder size={16} />
-                  </div>
+                    <div
+                      style={{
+                        width: '34px',
+                        height: '34px',
+                        borderRadius: '9px',
+                        backgroundColor:
+                          status === 'missing'
+                            ? 'rgba(255, 69, 58, 0.14)'
+                            : status === 'needs-permission'
+                            ? 'rgba(245, 158, 11, 0.16)'
+                            : withAlpha(theme.colors.primary, 0.14),
+                        color:
+                          status === 'missing'
+                            ? '#ff453a'
+                            : status === 'needs-permission'
+                            ? '#f59e0b'
+                            : theme.colors.primary,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <Folder size={16} />
+                    </div>
 
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <span
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                        <span
+                          style={{
+                            fontSize: '0.8125rem',
+                            fontWeight: 700,
+                            color: theme.colors.textPrimary,
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                          }}
+                        >
+                          {loc.name}
+                        </span>
+                        {status === 'missing' ? (
+                          <span
+                            style={{
+                              fontSize: '0.6875rem',
+                              fontWeight: 600,
+                              padding: '1px 6px',
+                              borderRadius: '999px',
+                              backgroundColor: 'rgba(255, 69, 58, 0.16)',
+                              color: '#ff453a',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {t.folderMissingBadge || 'مسیر پیدا نشد'}
+                          </span>
+                        ) : status === 'needs-permission' ? (
+                          <button
+                            type="button"
+                            onClick={() => void handleSyncLocation(loc)}
+                            style={{
+                              fontSize: '0.6875rem',
+                              fontWeight: 700,
+                              padding: '1px 7px',
+                              borderRadius: '999px',
+                              border: 'none',
+                              backgroundColor: 'rgba(245, 158, 11, 0.18)',
+                              color: '#f59e0b',
+                              cursor: 'pointer',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {t.reauthorizeFolder || 'تایید دسترسی پوشه'}
+                          </button>
+                        ) : isDesktopLoc || isPersistentBrowserHandle ? (
+                          <span
+                            style={{
+                              fontSize: '0.6875rem',
+                              fontWeight: 600,
+                              padding: '1px 6px',
+                              borderRadius: '999px',
+                              backgroundColor: 'rgba(52, 199, 89, 0.16)',
+                              color: '#34C759',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {t.liveSyncActiveBadge || 'پایش خودکار'}
+                          </span>
+                        ) : (
+                          <span
+                            style={{
+                              fontSize: '0.6875rem',
+                              fontWeight: 600,
+                              padding: '1px 6px',
+                              borderRadius: '999px',
+                              backgroundColor: theme.isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
+                              color: theme.colors.textSecondary,
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {t.manualBrowserFolderBadge || 'اسکن دستی'}
+                          </span>
+                        )}
+                      </div>
+                      <div
                         style={{
-                          fontSize: '0.8125rem',
-                          fontWeight: 700,
-                          color: theme.colors.textPrimary,
+                          fontSize: '0.72rem',
+                          color: theme.colors.textSecondary,
+                          marginTop: '2px',
                           whiteSpace: 'nowrap',
                           overflow: 'hidden',
                           textOverflow: 'ellipsis',
+                          fontVariantNumeric: 'tabular-nums',
                         }}
+                        title={isDesktopLoc ? loc.path : undefined}
                       >
-                        {loc.name}
-                      </span>
-                      {isDesktopLoc && (
-                        <span
+                        {typeof loc.fileCount === 'number' ? `${loc.fileCount} ${t.tracksCount || 'آهنگ'}` : ''}
+                        {syncTimeText
+                          ? `${typeof loc.fileCount === 'number' ? ' · ' : ''}${t.lastCheckedLabel || 'آخرین بررسی'}: ${syncTimeText}`
+                          : ''}
+                        {isDesktopLoc && loc.path ? ` · ${loc.path}` : ''}
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
+                      {onSyncLinkedFolder && (
+                        <button
+                          type="button"
+                          disabled={Boolean(syncingFolderId) || isScanning}
+                          onClick={() => void handleSyncLocation(loc)}
+                          title={t.reanalyzeFolder || 'به‌روزرسانی و آنالیز مجدد'}
+                          aria-label={t.reanalyzeFolder || 'Rescan & Analyze'}
                           style={{
-                            fontSize: '0.6875rem',
-                            fontWeight: 600,
-                            padding: '1px 6px',
-                            borderRadius: '999px',
-                            backgroundColor: 'rgba(52, 199, 89, 0.16)',
-                            color: '#34C759',
-                            whiteSpace: 'nowrap',
+                            width: '28px',
+                            height: '28px',
+                            borderRadius: '8px',
+                            border: `1px solid ${theme.colors.border}`,
+                            backgroundColor: theme.colors.background,
+                            color: status === 'needs-permission' ? '#f59e0b' : theme.colors.primary,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            padding: 0,
+                            lineHeight: 0,
+                            cursor: Boolean(syncingFolderId) || isScanning ? 'not-allowed' : 'pointer',
+                            opacity: Boolean(syncingFolderId) || isScanning ? 0.6 : 1,
                           }}
                         >
-                          {t.liveSyncActiveBadge || 'پایش خودکار'}
-                        </span>
+                          <RefreshCw
+                            size={13}
+                            style={isSyncingThis ? { animation: 'spin 1s linear infinite' } : undefined}
+                          />
+                        </button>
+                      )}
+                      {isDesktopLoc && window.desktopRuntime?.openFolder && (
+                        <button
+                          type="button"
+                          onClick={() => void window.desktopRuntime?.openFolder?.(loc.path)}
+                          title={t.openFolderTooltip || 'باز کردن پوشه'}
+                          aria-label={t.openFolderTooltip || 'Open Folder'}
+                          style={{
+                            width: '28px',
+                            height: '28px',
+                            borderRadius: '8px',
+                            border: `1px solid ${theme.colors.border}`,
+                            backgroundColor: theme.colors.background,
+                            color: theme.colors.textSecondary,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            padding: 0,
+                            lineHeight: 0,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <FolderOpen size={13} />
+                        </button>
+                      )}
+                      {onUnlinkLinkedFolder && (
+                        <button
+                          type="button"
+                          onClick={() => onUnlinkLinkedFolder(loc.path || loc.id)}
+                          title={t.unlinkFolderBtn || 'قطع اتصال'}
+                          aria-label={t.unlinkFolderBtn || 'Unlink'}
+                          style={{
+                            width: '28px',
+                            height: '28px',
+                            borderRadius: '8px',
+                            border: `1px solid ${theme.colors.border}`,
+                            backgroundColor: theme.colors.background,
+                            color: '#ff453a',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            padding: 0,
+                            lineHeight: 0,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <Unlink size={13} />
+                        </button>
                       )}
                     </div>
-                    <div
-                      dir="ltr"
-                      style={{
-                        fontSize: '0.72rem',
-                        color: theme.colors.textSecondary,
-                        marginTop: '2px',
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        unicodeBidi: 'plaintext',
-                      }}
-                    >
-                      {isDesktopLoc ? loc.path : ''}
-                      {typeof loc.fileCount === 'number'
-                        ? `${isDesktopLoc ? ' · ' : ''}${loc.fileCount} ${t.tracksCount || 'آهنگ'}`
-                        : ''}
-                    </div>
                   </div>
-
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
-                    {onSyncLinkedFolder && (
-                      <button
-                        type="button"
-                        disabled={Boolean(syncingFolderId) || isScanning}
-                        onClick={() => void handleSyncLocation(loc)}
-                        title={
-                          loc.sourceType === 'browser-handle'
-                            ? (t.reanalyzeFolder || 'به‌روزرسانی و آنالیز مجدد')
-                            : (t.reanalyzeFolder || 'به‌روزرسانی و آنالیز مجدد')
-                        }
-                        aria-label={t.reanalyzeFolder || 'Rescan & Analyze'}
-                        style={{
-                          width: '28px',
-                          height: '28px',
-                          borderRadius: '8px',
-                          border: `1px solid ${theme.colors.border}`,
-                          backgroundColor: theme.colors.background,
-                          color: theme.colors.primary,
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          cursor: Boolean(syncingFolderId) || isScanning ? 'not-allowed' : 'pointer',
-                          opacity: Boolean(syncingFolderId) || isScanning ? 0.6 : 1,
-                        }}
-                      >
-                        <RefreshCw
-                          size={13}
-                          style={isSyncingThis ? { animation: 'spin 1s linear infinite' } : undefined}
-                        />
-                      </button>
-                    )}
-                    {isDesktopLoc && window.desktopRuntime?.openFolder && (
-                      <button
-                        type="button"
-                        onClick={() => void window.desktopRuntime?.openFolder?.(loc.path)}
-                        title={t.openFolderTooltip || 'باز کردن پوشه'}
-                        aria-label={t.openFolderTooltip || 'Open Folder'}
-                        style={{
-                          width: '28px',
-                          height: '28px',
-                          borderRadius: '8px',
-                          border: `1px solid ${theme.colors.border}`,
-                          backgroundColor: theme.colors.background,
-                          color: theme.colors.textSecondary,
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        <FolderOpen size={13} />
-                      </button>
-                    )}
-                    {onUnlinkLinkedFolder && (
-                      <button
-                        type="button"
-                        onClick={() => onUnlinkLinkedFolder(loc.path || loc.id)}
-                        title={t.unlinkFolderBtn || 'قطع اتصال'}
-                        aria-label={t.unlinkFolderBtn || 'Unlink'}
-                        style={{
-                          width: '28px',
-                          height: '28px',
-                          borderRadius: '8px',
-                          border: `1px solid ${theme.colors.border}`,
-                          backgroundColor: theme.colors.background,
-                          color: '#ff453a',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        <Unlink size={13} />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 
@@ -1214,6 +1565,42 @@ export const Folders: React.FC<FoldersProps> = ({
             )}
           </div>
         </div>
+      ) : filteredFolders.length === 0 ? (
+        <div
+          style={{
+            padding: '42px 24px',
+            textAlign: 'center',
+            color: theme.colors.textSecondary,
+            backgroundColor: theme.colors.surface,
+            borderRadius: theme.radius.lg,
+            border: `1px solid ${theme.colors.border}`,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: '10px',
+          }}
+        >
+          <Search size={32} style={{ opacity: 0.4 }} />
+          <p style={{ margin: 0, fontSize: '0.9375rem', color: theme.colors.textPrimary, fontWeight: 600 }}>
+            {t.noResults || 'نتیجه‌ای یافت نشد'}
+          </p>
+          <button
+            type="button"
+            onClick={() => setFolderQuery('')}
+            style={{
+              padding: '7px 14px',
+              borderRadius: theme.radius.md,
+              border: `1px solid ${theme.colors.border}`,
+              backgroundColor: 'transparent',
+              color: theme.colors.primary,
+              cursor: 'pointer',
+              fontSize: '0.8125rem',
+              fontWeight: 600,
+            }}
+          >
+            {t.clearSearch || 'پاک کردن جستجو'}
+          </button>
+        </div>
       ) : viewMode === 'grid' ? (
         <div
           style={{
@@ -1222,7 +1609,7 @@ export const Folders: React.FC<FoldersProps> = ({
             gap: '16px',
           }}
         >
-          {folders.map((folder) => {
+          {filteredFolders.map((folder) => {
             const isHovered = hoveredId === folder.id;
             const isMenuOpen = activeMenuId === folder.id;
             const covers = folder.songs.slice(0, 4);
@@ -1315,6 +1702,8 @@ export const Folders: React.FC<FoldersProps> = ({
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'center',
+                          padding: 0,
+                          lineHeight: 0,
                           cursor: 'pointer',
                           opacity: isHovered ? 1 : 0,
                           transform: isHovered ? 'scale(1)' : 'scale(0.85)',
@@ -1322,7 +1711,11 @@ export const Folders: React.FC<FoldersProps> = ({
                           boxShadow: `0 4px 12px ${theme.colors.primary}66`,
                         }}
                       >
-                        <Play size={16} fill={theme.colors.onPrimary || '#ffffff'} />
+                        <Play
+                          size={16}
+                          fill={theme.colors.onPrimary || '#ffffff'}
+                          style={{ marginLeft: '2px', display: 'block' }}
+                        />
                       </button>
                     )}
                   </div>
@@ -1395,6 +1788,8 @@ export const Folders: React.FC<FoldersProps> = ({
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
+                        padding: 0,
+                        lineHeight: 0,
                         cursor: 'pointer',
                         opacity: isHovered || isMenuOpen ? 1 : 0.78,
                         transition: 'opacity 0.16s ease, background-color 0.16s ease',
@@ -1409,7 +1804,7 @@ export const Folders: React.FC<FoldersProps> = ({
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          {folders.map((folder) => {
+          {filteredFolders.map((folder) => {
             const isHovered = hoveredId === folder.id;
             const isMenuOpen = activeMenuId === folder.id;
             return (
@@ -1512,11 +1907,17 @@ export const Folders: React.FC<FoldersProps> = ({
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
+                        padding: 0,
+                        lineHeight: 0,
                         cursor: 'pointer',
                         flexShrink: 0,
                       }}
                     >
-                      <Play size={15} fill={theme.colors.onPrimary || '#ffffff'} />
+                      <Play
+                        size={15}
+                        fill={theme.colors.onPrimary || '#ffffff'}
+                        style={{ marginLeft: '2px', display: 'block' }}
+                      />
                     </button>
                   )}
                   <button
@@ -1539,6 +1940,8 @@ export const Folders: React.FC<FoldersProps> = ({
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
+                      padding: 0,
+                      lineHeight: 0,
                       cursor: 'pointer',
                       flexShrink: 0,
                     }}

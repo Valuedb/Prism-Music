@@ -762,8 +762,9 @@ export const Home: React.FC<HomeProps> = ({
 
                 {item.songs.length > 0 && (
                   <motion.button
-                    whileHover={reduceMotion ? undefined : { scale: 1.08 }}
-                    whileTap={reduceMotion ? undefined : { scale: 0.9 }}
+                    whileHover={reduceMotion ? undefined : { opacity: 0.88 }}
+                    whileTap={reduceMotion ? undefined : { scale: 0.92 }}
+                    transition={{ duration: 0.14 }}
                     onClick={(e) => {
                       e.stopPropagation();
                       onPlaySongFromList(item.songs[0], item.songs);
@@ -779,11 +780,17 @@ export const Home: React.FC<HomeProps> = ({
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
+                      padding: 0,
+                      lineHeight: 0,
                       cursor: 'pointer',
                       flexShrink: 0,
                     }}
                   >
-                    <Play size={13} fill={onPrimaryColor} />
+                    <Play
+                      size={13}
+                      fill={onPrimaryColor}
+                      style={{ marginLeft: '1.5px', display: 'block' }}
+                    />
                   </motion.button>
                 )}
               </motion.div>
@@ -916,8 +923,9 @@ export const Home: React.FC<HomeProps> = ({
                 </div>
 
                 <motion.button
-                  whileHover={reduceMotion ? undefined : { scale: 1.08 }}
-                  whileTap={reduceMotion ? undefined : { scale: 0.9 }}
+                  whileHover={reduceMotion ? undefined : { opacity: 0.88 }}
+                  whileTap={reduceMotion ? undefined : { scale: 0.92 }}
+                  transition={{ duration: 0.14 }}
                   onClick={(e) => {
                     e.stopPropagation();
                     onPlaySongFromList(artist.songs[0], artist.songs);
@@ -933,11 +941,17 @@ export const Home: React.FC<HomeProps> = ({
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
+                    padding: 0,
+                    lineHeight: 0,
                     cursor: 'pointer',
                     flexShrink: 0,
                   }}
                 >
-                  <Play size={13} fill={onPrimaryColor} />
+                  <Play
+                    size={13}
+                    fill={onPrimaryColor}
+                    style={{ marginLeft: '1.5px', display: 'block' }}
+                  />
                 </motion.button>
               </motion.div>
             );
@@ -973,8 +987,7 @@ export const Home: React.FC<HomeProps> = ({
 
         {songs.length > 1 && (
           <motion.button
-            whileHover={reduceMotion ? undefined : { scale: 1.03 }}
-            whileTap={reduceMotion ? undefined : { scale: 0.94 }}
+            whileTap={reduceMotion ? undefined : { scale: 0.95 }}
             onClick={() => setPickSeed((s) => s + 1)}
             style={{
               display: 'flex',
@@ -1096,7 +1109,12 @@ export const Home: React.FC<HomeProps> = ({
                         justifyContent: 'center',
                       }}
                     >
-                      <Play size={16} fill="#ffffff" color="#ffffff" />
+                      <Play
+                        size={16}
+                        fill="#ffffff"
+                        color="#ffffff"
+                        style={{ marginLeft: '2px', display: 'block' }}
+                      />
                     </div>
                   )}
                 </div>
@@ -1150,7 +1168,7 @@ export const Home: React.FC<HomeProps> = ({
       <motion.button
         ref={sleepButtonRef}
         type="button"
-        whileHover={reduceMotion ? undefined : { scale: 1.02 }}
+        whileHover={reduceMotion ? undefined : { opacity: 0.88 }}
         whileTap={reduceMotion ? undefined : { scale: 0.95 }}
         onClick={() => {
           if (!sleepMenuOpen) updateSleepMenuPos();
@@ -1700,9 +1718,9 @@ export const Home: React.FC<HomeProps> = ({
                 >
                   <motion.button
                     type="button"
-                    whileHover={reduceMotion || !heroSong ? undefined : { scale: 1.03 }}
-                    whileTap={reduceMotion || !heroSong ? undefined : { scale: 0.94 }}
-                    transition={{ type: 'spring', stiffness: 460, damping: 28 }}
+                    whileHover={reduceMotion || !heroSong ? undefined : { opacity: 0.9 }}
+                    whileTap={reduceMotion || !heroSong ? undefined : { scale: 0.95 }}
+                    transition={{ duration: 0.14 }}
                     onClick={handleHeroPrimaryAction}
                     disabled={!heroSong}
                     style={{
@@ -1747,7 +1765,7 @@ export const Home: React.FC<HomeProps> = ({
 
                   <motion.button
                     type="button"
-                    whileHover={reduceMotion || songs.length === 0 ? undefined : { scale: 1.02 }}
+                    whileHover={reduceMotion || songs.length === 0 ? undefined : { opacity: 0.88 }}
                     whileTap={reduceMotion || songs.length === 0 ? undefined : { scale: 0.95 }}
                     onClick={onShuffleAll}
                     disabled={songs.length === 0}
@@ -2021,9 +2039,9 @@ export const Home: React.FC<HomeProps> = ({
                     type="button"
                     onClick={handleHeroPrimaryAction}
                     disabled={!heroSong}
-                    whileHover={reduceMotion || !heroSong ? undefined : { scale: 1.04 }}
-                    whileTap={reduceMotion || !heroSong ? undefined : { scale: 0.91 }}
-                    transition={{ type: 'spring', stiffness: 460, damping: 26 }}
+                    whileHover={reduceMotion || !heroSong ? undefined : { opacity: 0.9 }}
+                    whileTap={reduceMotion || !heroSong ? undefined : { scale: 0.94 }}
+                    transition={{ duration: 0.14 }}
                     style={{
                       marginTop: '14px',
                       minWidth: '108px',
@@ -2202,8 +2220,8 @@ export const Home: React.FC<HomeProps> = ({
                     {heroSong && (
                       <motion.button
                         type="button"
-                        whileHover={reduceMotion ? undefined : { scale: 1.03 }}
-                        whileTap={reduceMotion ? undefined : { scale: 0.94 }}
+                        whileHover={reduceMotion ? undefined : { opacity: 0.9 }}
+                        whileTap={reduceMotion ? undefined : { scale: 0.95 }}
                         onClick={handleHeroOpenFullScreen}
                         style={{
                           flex: isMobile ? '1 1 auto' : undefined,
@@ -2230,7 +2248,7 @@ export const Home: React.FC<HomeProps> = ({
 
                     <motion.button
                       type="button"
-                      whileHover={reduceMotion || songs.length === 0 ? undefined : { scale: 1.02 }}
+                      whileHover={reduceMotion || songs.length === 0 ? undefined : { opacity: 0.88 }}
                       whileTap={reduceMotion || songs.length === 0 ? undefined : { scale: 0.95 }}
                       onClick={onShuffleAll}
                       disabled={songs.length === 0}

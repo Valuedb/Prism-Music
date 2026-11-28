@@ -14,6 +14,7 @@ export const STORAGE_KEYS = {
   repeatMode: 'playerRepeatMode',
   shuffle: 'playerShuffle',
   lastPlayback: 'playerLastPlayback',
+  playQueue: 'playerPlayQueue',
   soundSettings: 'soundSettings',
   displaySettings: 'displaySettings',
   playbackPrefs: 'playbackPreferences',

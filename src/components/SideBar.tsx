@@ -166,6 +166,8 @@ export const SideBar = ({
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
+                    padding: 0,
+                    lineHeight: 0,
                     cursor: 'pointer',
                     transition: 'background-color 0.16s ease, color 0.16s ease',
                   }}
@@ -217,6 +219,8 @@ export const SideBar = ({
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
+                    padding: 0,
+                    lineHeight: 0,
                     cursor: 'pointer',
                   }}
                 >
@@ -246,6 +250,8 @@ export const SideBar = ({
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
+                    padding: 0,
+                    lineHeight: 0,
                     cursor: 'pointer',
                     transition: 'background-color 0.16s ease, color 0.16s ease',
                   }}

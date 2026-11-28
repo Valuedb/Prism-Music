@@ -15,11 +15,13 @@ import {
   ArrowLeft,
   ArrowRight,
   X,
+  Plus,
 } from 'lucide-react';
 import type { Song, Playlist } from '../types';
 import { EditSongModal } from '../components/EditSongModal';
 import { SongInfoModal } from '../components/SongInfoModal';
 import { CoverImage } from '../components/CoverImage';
+import { MiniEqualizer } from '../components/MiniEqualizer';
 import { ConfirmDialog } from '../components/SettingsPrimitives';
 import { mixHex, withAlpha } from '../utils/color';
 import {
@@ -42,6 +44,7 @@ interface AllSongsProps {
   onDeleteSong: (id: string) => void;
   onUpdateSong: (updatedSong: Song) => void;
   onAddSongToPlaylist: (playlistId: string, song: Song) => void;
+  onAddSongsToPlaylist?: (playlistId: string, selectedSongs: Song[]) => void;
   onToggleFavorite?: (id: string) => void;
   t: any;
   searchTerm?: string;
@@ -66,12 +69,13 @@ export const AllSongs = ({
   currentSong,
   isPlaying = false,
   onPlaySongFromList,
-  onCreatePlaylist: _onCreatePlaylist,
+  onCreatePlaylist,
   addToQueue,
   onPlayNext,
   onDeleteSong,
   onUpdateSong,
   onAddSongToPlaylist,
+  onAddSongsToPlaylist,
   onToggleFavorite,
   t,
   searchTerm = '',
@@ -127,6 +131,7 @@ export const AllSongs = ({
   const [targetPlaylistId, setTargetPlaylistId] = useState<
     string | null
   >(null);
+  const [newPlaylistName, setNewPlaylistName] = useState('');
   const [pendingDeleteIds, setPendingDeleteIds] = useState<string[] | null>(null);
 
   // استیت ریسپانسیو موبایل و منوی سه‌نقطه عملیات گروهی
@@ -545,6 +550,7 @@ export const AllSongs = ({
     if (ids.length === 0) return;
     setPlaylistTargetSongIds(ids);
     setTargetPlaylistId(null);
+    setNewPlaylistName('');
     setIsPlaylistModalOpen(true);
     setActiveMenuId(null);
   };
@@ -553,17 +559,33 @@ export const AllSongs = ({
   const closePlaylistModal = () => {
     setIsPlaylistModalOpen(false);
     setTargetPlaylistId(null);
+    setNewPlaylistName('');
     setPlaylistTargetSongIds([]);
   };
 
   /** تایید نهایی افزودن به پلی‌لیست */
   const handleConfirmAddToPlaylist = () => {
-    if (!targetPlaylistId) return;
     const targetIds = playlistTargetSongIds.length > 0 ? playlistTargetSongIds : selectedSongs;
-    const toAdd = songs.filter((s) => targetIds.includes(s.id));
-    toAdd.forEach((s) =>
-      onAddSongToPlaylist(targetPlaylistId, s)
-    );
+    const idSet = new Set(targetIds);
+    const orderedMatches = filteredAndSortedSongs.filter((s) => idSet.has(s.id));
+    const orderedIds = new Set(orderedMatches.map((s) => s.id));
+    const remainder = songs.filter((s) => idSet.has(s.id) && !orderedIds.has(s.id));
+    const toAdd = [...orderedMatches, ...remainder];
+    if (toAdd.length === 0) return;
+
+    const trimmedNewName = newPlaylistName.trim();
+    if (trimmedNewName && onCreatePlaylist) {
+      onCreatePlaylist(trimmedNewName, toAdd);
+    } else if (targetPlaylistId) {
+      if (onAddSongsToPlaylist) {
+        onAddSongsToPlaylist(targetPlaylistId, toAdd);
+      } else {
+        toAdd.forEach((s) => onAddSongToPlaylist(targetPlaylistId, s));
+      }
+    } else {
+      return;
+    }
+
     closePlaylistModal();
     if (isSelectMode) exitSelectMode();
   };
@@ -630,11 +652,76 @@ export const AllSongs = ({
     [activeMenuId, filteredAndSortedSongs]
   );
 
+  const renderSelectToggleButton = () =>
+    songs.length > 0 ? (
+      <button
+        type="button"
+        onClick={handleToggleSelectMode}
+        style={{
+          ...styles.actionBtn(theme, isSelectMode),
+          padding: isMobile ? '0 10px' : '0 12px',
+          fontSize: isMobile ? '0.75rem' : '0.8125rem',
+        }}
+      >
+        {isSelectMode ? <X size={14} /> : <CheckSquare size={14} />}
+        <span>{isSelectMode ? t.cancel || 'لغو' : t.select || 'انتخاب'}</span>
+      </button>
+    ) : null;
+
+  const renderSortDropdownControl = () =>
+    songs.length > 0 && !(isMobile && isSelectMode) ? (
+      <div style={{ position: 'relative' }} ref={sortMenuRef}>
+        <button
+          type="button"
+          onClick={() => setIsSortMenuOpen(!isSortMenuOpen)}
+          style={{
+            ...styles.actionBtn(theme, isSortMenuOpen),
+            padding: isMobile ? '0 10px' : '0 12px',
+            fontSize: isMobile ? '0.75rem' : '0.8125rem',
+          }}
+        >
+          <ArrowUpDown size={14} /> <span>{t.sortBy}</span>
+        </button>
+        {isSortMenuOpen && (
+          <div style={styles.dropdown(theme, '165px')}>
+            {(defaultSortBy === 'default'
+              ? (['default', 'date', 'name', 'artist'] as const)
+              : (['date', 'name', 'artist'] as const)
+            ).map((type) => {
+              const isActive = sortBy === type;
+              const itemKey = `sort-${type}`;
+              return (
+                <button
+                  type="button"
+                  key={type}
+                  onClick={() => {
+                    setSortBy(type);
+                    setIsSortMenuOpen(false);
+                  }}
+                  style={menuItemStyle(theme, isActive, hoveredDropdownItem === itemKey)}
+                  onMouseEnter={() => setHoveredDropdownItem(itemKey)}
+                  onMouseLeave={() => setHoveredDropdownItem(null)}
+                >
+                  {type === 'default'
+                    ? t.sortDefault || 'ترتیب پیش‌فرض'
+                    : type === 'date'
+                    ? t.sortDate
+                    : type === 'name'
+                    ? t.sortName
+                    : t.sortArtist}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    ) : null;
+
   // ================= رندر =================
   return (
     <div ref={pageRef} style={styles.container}>
       <div style={{ maxWidth: '1400px', margin: '0 auto', width: '100%' }}>
-      {/* هدر دسته‌بندی در صورت باز شدن از بخش خانه */}
+      {/* هدر دسته‌بندی (پلی‌لیست، پوشه، خواننده، آلبوم و...) با چیدمان یکدست تک‌ردیفه */}
       {title && (
         <div
           style={{
@@ -642,11 +729,13 @@ export const AllSongs = ({
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: '12px',
-            marginBottom: '18px',
+            marginBottom: isSelectMode ? '12px' : '18px',
             flexWrap: 'wrap',
+            position: 'relative',
+            zIndex: 25,
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', minWidth: 0 }}>
             {onBack && (
               <button
                 type="button"
@@ -655,44 +744,59 @@ export const AllSongs = ({
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '4px',
-                  background: 'none',
-                  border: 'none',
-                  padding: '6px 4px',
+                  background: withAlpha(theme.colors.primary, theme.isDark ? 0.12 : 0.08),
+                  border: `1px solid ${withAlpha(theme.colors.primary, 0.22)}`,
+                  borderRadius: theme.radius.md || '10px',
+                  height: '32px',
+                  padding: '0 10px',
                   color: theme.colors.primary,
                   cursor: 'pointer',
-                  fontSize: '0.9375rem',
+                  fontSize: '0.8438rem',
                   fontWeight: 600,
+                  boxSizing: 'border-box',
+                  whiteSpace: 'nowrap',
+                  transition: 'background-color 0.16s ease, border-color 0.16s ease',
                 }}
               >
-                {t.close !== 'Close' ? <ArrowRight size={19} /> : <ArrowLeft size={19} />}
+                {t.close !== 'Close' ? <ArrowRight size={16} /> : <ArrowLeft size={16} />}
                 <span>{backLabel || t.back}</span>
               </button>
             )}
             <h1
               style={{
-                fontSize: 'clamp(1.25rem, 2.5vw, 1.625rem)',
-                fontWeight: '800',
+                fontSize: 'clamp(1.2rem, 2.3vw, 1.55rem)',
+                fontWeight: 800,
                 color: theme.colors.textPrimary,
                 margin: 0,
+                lineHeight: 1.25,
               }}
             >
               {title}
             </h1>
             <span
               style={{
-                fontSize: '0.8125rem',
+                fontSize: '0.75rem',
                 color: theme.colors.textSecondary,
-                fontWeight: '500',
+                fontWeight: 600,
+                fontVariantNumeric: 'tabular-nums',
+                padding: '3px 9px',
+                borderRadius: '999px',
+                backgroundColor: withAlpha(theme.colors.textPrimary, theme.isDark ? 0.08 : 0.05),
+                border: `1px solid ${theme.colors.border}`,
+                whiteSpace: 'nowrap',
               }}
             >
-              ({filteredAndSortedSongs.length} {t.tracksCount || 'آهنگ'})
+              {filteredAndSortedSongs.length} {t.tracksCount || 'آهنگ'}
             </span>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-            {headerActions}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+            {!isSelectMode && headerActions}
+            {!isSelectMode && renderSelectToggleButton()}
+            {!isSelectMode && renderSortDropdownControl()}
             {filteredAndSortedSongs.length > 0 && !isSelectMode && (
               <button
+                type="button"
                 onClick={() =>
                   onPlaySongFromList(
                     filteredAndSortedSongs[0],
@@ -700,21 +804,29 @@ export const AllSongs = ({
                   )
                 }
                 style={{
-                  display: 'flex',
+                  display: 'inline-flex',
                   alignItems: 'center',
+                  justifyContent: 'center',
                   gap: '6px',
-                  padding: '7px 16px',
-                  borderRadius: theme.radius.md,
-                  border: 'none',
+                  height: '34px',
+                  padding: '0 14px',
+                  borderRadius: theme.radius.md || '10px',
+                  border: '1px solid transparent',
                   backgroundColor: theme.colors.primary,
-                  color: '#fff',
+                  color: theme.colors.onPrimary || '#fff',
                   cursor: 'pointer',
-                  fontWeight: '600',
+                  fontWeight: 600,
                   fontSize: '0.8125rem',
+                  boxSizing: 'border-box',
+                  whiteSpace: 'nowrap',
                   transition: 'opacity 0.2s',
                 }}
               >
-                <Play size={15} fill="#fff" />
+                <Play
+                  size={14}
+                  fill="currentColor"
+                  style={{ marginLeft: '1px', display: 'block' }}
+                />
                 <span>{t.playAll || 'پخش همه'}</span>
               </button>
             )}
@@ -722,14 +834,15 @@ export const AllSongs = ({
         </div>
       )}
 
-      {/* نوار دکمه‌های بالا (مرتب‌سازی، انتخاب و دکمه‌های عملیات روی آهنگ‌های انتخابی) */}
+      {/* نوار ابزار جداگانه فقط در حالت اصلی «همه آهنگ‌ها» یا هنگام فعال بودن انتخاب چندتایی */}
+      {(!title || isSelectMode) && (
       <div style={styles.headerActions}>
         <div
           style={{
             marginInlineEnd: 'auto',
             display: 'flex',
             alignItems: 'center',
-            gap: '8px',
+            gap: '6px',
             flexWrap: isMobile ? 'nowrap' : 'wrap',
             minWidth: 0,
           }}
@@ -741,8 +854,8 @@ export const AllSongs = ({
                 onClick={handleSelectAll}
                 style={{
                   ...styles.actionBtn(theme, selectedSongs.length === filteredAndSortedSongs.length && filteredAndSortedSongs.length > 0),
-                  padding: isMobile ? '6px 10px' : '6px 12px',
-                  fontSize: isMobile ? '0.7813rem' : '0.8125rem',
+                  padding: isMobile ? '5px 9px' : '5px 10px',
+                  fontSize: isMobile ? '0.75rem' : '0.8125rem',
                 }}
               >
                 {selectedSongs.length === filteredAndSortedSongs.length &&
@@ -753,7 +866,7 @@ export const AllSongs = ({
               {selectedSongs.length > 0 && (
                 <span
                   style={{
-                    fontSize: '0.7813rem',
+                    fontSize: '0.75rem',
                     fontWeight: 600,
                     color: theme.colors.textSecondary,
                     fontVariantNumeric: 'tabular-nums',
@@ -771,7 +884,7 @@ export const AllSongs = ({
           style={{
             display: 'flex',
             alignItems: 'center',
-            gap: '8px',
+            gap: '5px',
             flexWrap: isMobile ? 'nowrap' : 'wrap',
             justifyContent: 'flex-end',
             flexShrink: 0,
@@ -826,16 +939,31 @@ export const AllSongs = ({
             <>
               <button
                 type="button"
+                onClick={() => handleOpenPlaylistModal()}
+                title={t.addToPlaylist || 'افزودن به لیست'}
+                style={{
+                  ...styles.actionBtn(theme, false),
+                  padding: '5px 8px',
+                  fontSize: '0.75rem',
+                }}
+              >
+                <FolderPlus size={14} />
+                <span>{t.addToPlaylist || 'افزودن به لیست'}</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={handleBulkDelete}
                 style={{
                   ...styles.actionBtn(theme, false),
-                  padding: '6px 10px',
+                  padding: '5px 8px',
+                  fontSize: '0.75rem',
                   color: theme.colors.danger || '#ff453a',
                   borderColor: withAlpha(theme.colors.danger || '#ff453a', 0.35),
                   backgroundColor: withAlpha(theme.colors.danger || '#ff453a', 0.12),
                 }}
               >
-                <Trash2 size={15} />
+                <Trash2 size={14} />
                 <span>{deleteActionLabel || t.deleteSelectedShort || t.deleteShort || t.deleteSong}</span>
               </button>
 
@@ -846,13 +974,13 @@ export const AllSongs = ({
                   onClick={() => setIsBulkMenuOpen((prev) => !prev)}
                   style={{
                     ...styles.actionBtn(theme, isBulkMenuOpen),
-                    padding: '6px 10px',
+                    padding: '5px 8px',
                   }}
                 >
-                  <MoreHorizontal size={17} />
+                  <MoreHorizontal size={16} />
                 </button>
                 {isBulkMenuOpen && (
-                  <div style={styles.dropdown(theme, '190px')}>
+                  <div style={styles.dropdown(theme, '185px')}>
                     <button
                       type="button"
                       onClick={() => {
@@ -865,19 +993,6 @@ export const AllSongs = ({
                     >
                       <Play size={15} />
                       <span>{t.play || 'پخش'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsBulkMenuOpen(false);
-                        handleOpenPlaylistModal();
-                      }}
-                      style={menuItemStyle(theme, false, hoveredDropdownItem === 'bulk-playlist')}
-                      onMouseEnter={() => setHoveredDropdownItem('bulk-playlist')}
-                      onMouseLeave={() => setHoveredDropdownItem(null)}
-                    >
-                      <FolderPlus size={15} />
-                      <span>{t.addToPlaylist || 'افزودن به لیست'}</span>
                     </button>
                     <button
                       type="button"
@@ -898,65 +1013,11 @@ export const AllSongs = ({
             </>
           )}
 
-          {songs.length > 0 && (
-            <button
-              type="button"
-              onClick={handleToggleSelectMode}
-              style={{
-                ...styles.actionBtn(theme, isSelectMode),
-                padding: isMobile ? '6px 10px' : '6px 12px',
-              }}
-            >
-              {isSelectMode ? <X size={15} /> : <CheckSquare size={15} />}
-              <span>{isSelectMode ? t.cancel || 'لغو' : t.select || 'انتخاب'}</span>
-            </button>
-          )}
-
-          {songs.length > 0 && !(isMobile && isSelectMode) && (
-            <div style={{ position: 'relative' }} ref={sortMenuRef}>
-              <button
-                type="button"
-                onClick={() => setIsSortMenuOpen(!isSortMenuOpen)}
-                style={styles.actionBtn(theme, isSortMenuOpen)}
-              >
-                <ArrowUpDown size={15} /> {t.sortBy}
-              </button>
-              {isSortMenuOpen && (
-                <div style={styles.dropdown(theme, '165px')}>
-                  {(defaultSortBy === 'default'
-                    ? (['default', 'date', 'name', 'artist'] as const)
-                    : (['date', 'name', 'artist'] as const)
-                  ).map((type) => {
-                    const isActive = sortBy === type;
-                    const itemKey = `sort-${type}`;
-                    return (
-                      <button
-                        type="button"
-                        key={type}
-                        onClick={() => {
-                          setSortBy(type);
-                          setIsSortMenuOpen(false);
-                        }}
-                        style={menuItemStyle(theme, isActive, hoveredDropdownItem === itemKey)}
-                        onMouseEnter={() => setHoveredDropdownItem(itemKey)}
-                        onMouseLeave={() => setHoveredDropdownItem(null)}
-                      >
-                        {type === 'default'
-                          ? t.sortDefault || 'ترتیب پیش‌فرض'
-                          : type === 'date'
-                          ? t.sortDate
-                          : type === 'name'
-                          ? t.sortName
-                          : t.sortArtist}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
+          {renderSelectToggleButton()}
+          {!title && renderSortDropdownControl()}
         </div>
       </div>
+      )}
 
       {/* لیست آهنگ‌ها */}
       {filteredAndSortedSongs.length === 0 ? (
@@ -1158,92 +1219,10 @@ export const AllSongs = ({
                         justifyContent: 'center',
                         pointerEvents: 'none',
                         background: 'transparent',
+                        filter: 'drop-shadow(0 1px 3px rgba(0, 0, 0, 0.85))',
                       }}
                     >
-                      <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'flex-end',
-                          gap: '2.5px',
-                          height: '15px',
-                          filter: 'drop-shadow(0 1px 3px rgba(0, 0, 0, 0.9))',
-                        }}
-                      >
-                        <motion.span
-                          animate={
-                            isTrackPlaying
-                              ? { scaleY: [0.25, 0.95, 0.35, 0.8, 0.25] }
-                              : { scaleY: 0.3 }
-                          }
-                          transition={
-                            isTrackPlaying
-                              ? {
-                                  duration: 0.75,
-                                  repeat: Infinity,
-                                  ease: 'easeInOut',
-                                }
-                              : { duration: 0.25 }
-                          }
-                          style={{
-                            width: '2.5px',
-                            height: '15px',
-                            backgroundColor: '#ffffff',
-                            borderRadius: '1.5px',
-                            transformOrigin: 'bottom',
-                            display: 'block',
-                          }}
-                        />
-                        <motion.span
-                          animate={
-                            isTrackPlaying
-                              ? { scaleY: [0.6, 0.25, 1, 0.45, 0.9, 0.6] }
-                              : { scaleY: 0.55 }
-                          }
-                          transition={
-                            isTrackPlaying
-                              ? {
-                                  duration: 0.65,
-                                  repeat: Infinity,
-                                  ease: 'easeInOut',
-                                  delay: 0.1,
-                                }
-                              : { duration: 0.25 }
-                          }
-                          style={{
-                            width: '2.5px',
-                            height: '15px',
-                            backgroundColor: '#ffffff',
-                            borderRadius: '1.5px',
-                            transformOrigin: 'bottom',
-                            display: 'block',
-                          }}
-                        />
-                        <motion.span
-                          animate={
-                            isTrackPlaying
-                              ? { scaleY: [0.35, 0.85, 0.2, 0.95, 0.4, 0.35] }
-                              : { scaleY: 0.35 }
-                          }
-                          transition={
-                            isTrackPlaying
-                              ? {
-                                  duration: 0.8,
-                                  repeat: Infinity,
-                                  ease: 'easeInOut',
-                                  delay: 0.2,
-                                }
-                              : { duration: 0.25 }
-                          }
-                          style={{
-                            width: '2.5px',
-                            height: '15px',
-                            backgroundColor: '#ffffff',
-                            borderRadius: '1.5px',
-                            transformOrigin: 'bottom',
-                            display: 'block',
-                          }}
-                        />
-                      </div>
+                      <MiniEqualizer active={isTrackPlaying} color="#ffffff" size="md" />
                     </div>
                   )}
                 </div>
@@ -1451,8 +1430,9 @@ export const AllSongs = ({
       <SongInfoModal
         isOpen={isInfoModalOpen}
         onClose={() => setIsInfoModalOpen(false)}
-        song={infoSong}
+        song={infoSong ? songs.find((s) => s.id === infoSong.id) || infoSong : null}
         onEdit={(songToEdit) => {
+          setIsInfoModalOpen(false);
           setEditingSong(songToEdit);
           setIsEditModalOpen(true);
         }}
@@ -1464,7 +1444,7 @@ export const AllSongs = ({
       <EditSongModal
         isOpen={isEditModalOpen}
         onClose={() => setIsEditModalOpen(false)}
-        song={editingSong}
+        song={editingSong ? songs.find((s) => s.id === editingSong.id) || editingSong : null}
         onSave={(updated) => onUpdateSong(updated)}
         theme={theme}
         t={t}
@@ -1486,7 +1466,7 @@ export const AllSongs = ({
             >
               <h3
                 style={{
-                  margin: '0 0 20px 0',
+                  margin: '0 0 16px 0',
                   color: theme.colors.textPrimary,
                   textAlign: 'center',
                 }}
@@ -1498,66 +1478,111 @@ export const AllSongs = ({
                   <p
                     style={{
                       color: theme.colors.textSecondary,
+                      margin: '4px 0',
+                      fontSize: '0.8438rem',
+                      textAlign: 'center',
                     }}
                   >
-                    {t.noPlaylists ||
-                      'هیچ پلی‌لیستی وجود ندارد.'}
+                    {t.noPlaylists || 'هیچ پلی‌لیستی وجود ندارد.'}
                   </p>
                 ) : (
                   playlists.map((pl) => (
                     <button
+                      type="button"
                       key={pl.id}
-                      onClick={() =>
-                        setTargetPlaylistId(pl.id)
-                      }
+                      onClick={() => {
+                        setTargetPlaylistId(pl.id);
+                        setNewPlaylistName('');
+                      }}
                       style={{
                         ...styles.modalItem(theme),
                         borderColor:
-                          targetPlaylistId === pl.id
+                          targetPlaylistId === pl.id && !newPlaylistName.trim()
                             ? theme.colors.primary
                             : theme.colors.border,
                         backgroundColor:
-                          targetPlaylistId === pl.id
+                          targetPlaylistId === pl.id && !newPlaylistName.trim()
                             ? `${theme.colors.primary}20`
                             : theme.colors.surface,
                       }}
                     >
-                      {pl.name}{' '}
+                      <span>{pl.name}</span>
                       <span
                         style={{
                           fontSize: '0.75rem',
-                          color:
-                            theme.colors
-                              .textSecondary,
+                          color: theme.colors.textSecondary,
                         }}
                       >
-                        ({pl.songs.length}{' '}
-                        {t.songs || 'آهنگ'})
+                        ({pl.songs.length} {t.songs || 'آهنگ'})
                       </span>
                     </button>
                   ))
                 )}
               </div>
+
+              {onCreatePlaylist && (
+                <div
+                  style={{
+                    marginTop: '12px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    padding: '8px 12px',
+                    borderRadius: theme.radius.md,
+                    border: `1px solid ${newPlaylistName.trim() ? theme.colors.primary : theme.colors.border}`,
+                    backgroundColor: theme.colors.surface,
+                  }}
+                >
+                  <Plus size={15} color={theme.colors.primary} style={{ flexShrink: 0 }} />
+                  <input
+                    type="text"
+                    value={newPlaylistName}
+                    onChange={(e) => {
+                      setNewPlaylistName(e.target.value);
+                      if (e.target.value.trim()) setTargetPlaylistId(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && newPlaylistName.trim()) {
+                        handleConfirmAddToPlaylist();
+                      }
+                    }}
+                    placeholder={t.newPlaylistPlaceholder || 'یا نام پلی‌لیست جدید بنویسید...'}
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      border: 'none',
+                      outline: 'none',
+                      backgroundColor: 'transparent',
+                      color: theme.colors.textPrimary,
+                      fontSize: '0.8438rem',
+                      fontFamily: 'inherit',
+                    }}
+                  />
+                </div>
+              )}
+
               <div
                 style={{
                   display: 'flex',
-                  gap: '10px',
-                  marginTop: '20px',
+                  gap: '8px',
+                  marginTop: '18px',
                 }}
               >
                 <button
+                  type="button"
                   onClick={closePlaylistModal}
                   style={styles.modalBtn(theme, false)}
                 >
                   {t.cancel || 'لغو'}
                 </button>
                 <button
+                  type="button"
                   onClick={handleConfirmAddToPlaylist}
-                  disabled={!targetPlaylistId}
+                  disabled={!targetPlaylistId && !(onCreatePlaylist && newPlaylistName.trim())}
                   style={styles.modalBtn(
                     theme,
                     true,
-                    !targetPlaylistId
+                    !targetPlaylistId && !(onCreatePlaylist && newPlaylistName.trim())
                   )}
                 >
                   {t.add || 'افزودن'}
@@ -1639,9 +1664,9 @@ const styles = {
     alignItems: 'center',
     justifyContent: 'space-between',
     flexWrap: 'wrap' as const,
-    gap: '10px',
-    marginBottom: 'clamp(16px, 3vw, 24px)',
-    minHeight: '34px',
+    gap: '8px',
+    marginBottom: 'clamp(14px, 2.5vw, 20px)',
+    minHeight: '32px',
     position: 'relative' as const,
     zIndex: 20,
   },
@@ -1651,13 +1676,14 @@ const styles = {
     gap: '8px',
   },
   actionBtn: (theme: any, active: boolean) => ({
-    display: 'flex',
+    display: 'inline-flex',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: '6px',
-    padding: '6px 12px',
-    borderRadius: theme.radius.md,
+    padding: '0 12px',
+    borderRadius: theme.radius.md || '10px',
     border: active
-      ? 'none'
+      ? '1px solid transparent'
       : `1px solid ${theme.colors.border}`,
     backgroundColor: active
       ? theme.colors.primary
@@ -1667,6 +1693,7 @@ const styles = {
     fontWeight: '600',
     fontSize: '0.8125rem',
     height: '34px',
+    boxSizing: 'border-box' as const,
     whiteSpace: 'nowrap' as const,
     transition: 'background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease',
   }),
@@ -1827,10 +1854,9 @@ const styles = {
   moreBtn: (theme: any, isHovered: boolean) => ({
     background: isHovered
       ? (theme.isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(0,0,0,0.06)')
-      : 'none',
-    border: isHovered
-      ? `1px solid ${theme.colors.border}`
-      : 'none',
+      : 'transparent',
+    border: `1px solid ${isHovered ? theme.colors.border : 'transparent'}`,
+    boxSizing: 'border-box' as const,
     color: theme.colors.textSecondary,
     cursor: 'pointer',
     width: '32px',
@@ -1839,6 +1865,8 @@ const styles = {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
+    padding: 0,
+    lineHeight: 0,
     transition: 'background-color 0.16s ease, border-color 0.16s ease',
   }),
   songMenu: (theme: any) => ({
@@ -1899,7 +1927,7 @@ const styles = {
     borderRadius: theme.radius.md,
     cursor: 'pointer',
     color: theme.colors.textPrimary,
-    transition: 'all 0.2s',
+    transition: 'background-color 0.18s ease, border-color 0.18s ease',
     display: 'flex',
     justifyContent: 'space-between',
     alignItems: 'center',

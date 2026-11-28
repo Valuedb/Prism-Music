@@ -15,10 +15,13 @@ import {
   ListStart,
   Play,
   MoreHorizontal,
+  FolderPlus,
+  Plus,
 } from 'lucide-react';
-import type { Song } from '../types';
+import type { Playlist, Song } from '../types';
 import { withAlpha } from '../utils/color';
 import { CoverImage } from './CoverImage';
+import { MiniEqualizer } from './MiniEqualizer';
 import { clampContextMenuPosition, computeAnchorMenuPosition } from '../utils/contextMenu';
 import {
   computeAutoScrollDelta,
@@ -39,6 +42,9 @@ interface QueueDrawerProps {
   onReorderQueue: (fromIndex: number, toIndex: number) => void;
   onClearQueue: () => void;
   onShuffleQueue: () => void;
+  playlists?: Playlist[];
+  onAddSongToPlaylist?: (playlistId: string, song: Song) => void;
+  onAddSongsToPlaylist?: (playlistId: string, songs: Song[]) => void;
   onCreatePlaylist?: (name: string, songs: Song[]) => void;
   theme: any;
   t: any;
@@ -69,6 +75,9 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
   onReorderQueue,
   onClearQueue,
   onShuffleQueue,
+  playlists = [],
+  onAddSongToPlaylist,
+  onAddSongsToPlaylist,
   onCreatePlaylist,
   theme,
   t,
@@ -78,11 +87,14 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
   const [filterQuery, setFilterQuery] = useState('');
   const [isSavingPlaylist, setIsSavingPlaylist] = useState(false);
   const [playlistName, setPlaylistName] = useState('');
-  const [savedSuccess, setSavedSuccess] = useState(false);
+  const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
   const [dragState, setDragState] = useState<ActiveDragState | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [isSelectMode, setIsSelectMode] = useState(false);
   const [selectedQueueIndices, setSelectedQueueIndices] = useState<number[]>([]);
+  const [playlistTargetSongs, setPlaylistTargetSongs] = useState<Song[] | null>(null);
+  const [pickedPlaylistId, setPickedPlaylistId] = useState<string | null>(null);
+  const [newPlaylistTitle, setNewPlaylistTitle] = useState('');
   const [contextMenu, setContextMenu] = useState<{
     queueIndex: number;
     left: number;
@@ -157,6 +169,23 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
     }
   }, []);
 
+  const feedbackTimerRef = useRef<number | null>(null);
+
+  const showFeedback = useCallback((msg: string) => {
+    if (feedbackTimerRef.current) window.clearTimeout(feedbackTimerRef.current);
+    setFeedbackMsg(msg);
+    feedbackTimerRef.current = window.setTimeout(() => {
+      setFeedbackMsg(null);
+      feedbackTimerRef.current = null;
+    }, 2500);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current) window.clearTimeout(feedbackTimerRef.current);
+    };
+  }, []);
+
   // ریست وضعیت‌های موقت هنگام بسته شدن کشو
   useEffect(() => {
     if (!isOpen) {
@@ -166,6 +195,10 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
       setIsSelectMode(false);
       setSelectedQueueIndices([]);
       setContextMenu(null);
+      setPlaylistTargetSongs(null);
+      setPickedPlaylistId(null);
+      setNewPlaylistTitle('');
+      setFeedbackMsg(null);
       cancelDragSession();
     }
   }, [isOpen, cancelDragSession]);
@@ -195,6 +228,10 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
+        if (playlistTargetSongs) {
+          setPlaylistTargetSongs(null);
+          return;
+        }
         if (contextMenu) {
           setContextMenu(null);
           return;
@@ -213,7 +250,7 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [isOpen, contextMenu, isSelectMode, onClose, cancelDragSession]);
+  }, [isOpen, playlistTargetSongs, contextMenu, isSelectMode, onClose, cancelDragSession]);
 
   // زمان‌سنج ریست تأیید پاک‌کردن صف
   useEffect(() => {
@@ -232,12 +269,11 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
     currentQueueIndex < queue.length &&
     queue[currentQueueIndex]?.id === currentSong?.id;
 
-  // ایندکس دقیق آهنگ جاری در صف (در صورت حضور)
+  // ایندکس دقیق آهنگ جاری در صف (فقط بر اساس جایگاه واقعی، بدون حدس اشتباه روی کپی‌های دیگر)
   const currentDisplayIndex = useMemo(() => {
     if (!currentSong) return -1;
-    if (hasExactQueueMatch) return currentQueueIndex;
-    return displayQueue.findIndex((s) => s.id === currentSong.id);
-  }, [displayQueue, currentSong, hasExactQueueMatch, currentQueueIndex]);
+    return hasExactQueueMatch ? currentQueueIndex : -1;
+  }, [currentSong, hasExactQueueMatch, currentQueueIndex]);
 
   // اسکرول خودکار به آهنگ در حال پخش فقط هنگام باز شدن پنل (نه بعد از جابه‌جایی آهنگ‌ها)
   useEffect(() => {
@@ -261,8 +297,7 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
     onCreatePlaylist(trimmed, displayQueue);
     setIsSavingPlaylist(false);
     setPlaylistName('');
-    setSavedSuccess(true);
-    setTimeout(() => setSavedSuccess(false), 2500);
+    showFeedback(t.playlistSaved || 'صف در پلی‌لیست ذخیره شد');
   };
 
   // مجموع زمان کل صف
@@ -582,6 +617,60 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
     );
   }, [selectableIndices]);
 
+  const openPlaylistPickerForSongs = useCallback((songsToAdd: Song[]) => {
+    const unique: Song[] = [];
+    const seen = new Set<string>();
+    for (const s of songsToAdd) {
+      if (s && !seen.has(s.id)) {
+        seen.add(s.id);
+        unique.push(s);
+      }
+    }
+    if (unique.length === 0) return;
+    setPickedPlaylistId(null);
+    setNewPlaylistTitle('');
+    setPlaylistTargetSongs(unique);
+  }, []);
+
+  const handleOpenAddSelectedToPlaylist = useCallback(() => {
+    if (selectedQueueIndices.length === 0) return;
+    const sortedAsc = [...selectedQueueIndices].sort((a, b) => a - b);
+    const chosen = sortedAsc.map((idx) => queue[idx]).filter(Boolean);
+    openPlaylistPickerForSongs(chosen);
+  }, [selectedQueueIndices, queue, openPlaylistPickerForSongs]);
+
+  const handleConfirmAddSongsToPlaylist = useCallback(() => {
+    if (!playlistTargetSongs || playlistTargetSongs.length === 0) return;
+    const trimmedNew = newPlaylistTitle.trim();
+    if (trimmedNew && onCreatePlaylist) {
+      onCreatePlaylist(trimmedNew, playlistTargetSongs);
+    } else if (pickedPlaylistId) {
+      if (onAddSongsToPlaylist) {
+        onAddSongsToPlaylist(pickedPlaylistId, playlistTargetSongs);
+      } else if (onAddSongToPlaylist) {
+        playlistTargetSongs.forEach((song) => onAddSongToPlaylist(pickedPlaylistId, song));
+      }
+    } else {
+      return;
+    }
+    setPlaylistTargetSongs(null);
+    setPickedPlaylistId(null);
+    setNewPlaylistTitle('');
+    setIsSelectMode(false);
+    setSelectedQueueIndices([]);
+    lastSelectedAnchorRef.current = null;
+    showFeedback(t.addedToPlaylistMsg || 'به پلی‌لیست اضافه شد');
+  }, [
+    playlistTargetSongs,
+    newPlaylistTitle,
+    pickedPlaylistId,
+    onCreatePlaylist,
+    onAddSongsToPlaylist,
+    onAddSongToPlaylist,
+    showFeedback,
+    t.addedToPlaylistMsg,
+  ]);
+
   const handleDeleteSelected = useCallback(() => {
     if (selectedQueueIndices.length === 0) return;
     if (onRemoveSelectedFromQueue) {
@@ -754,9 +843,9 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
             ${dragState ? '' : `.q-row:hover .q-del-btn { opacity: 1 !important; }
             .q-row:hover { background-color: ${withAlpha(primaryColor, theme.isDark ? 0.09 : 0.06)} !important; }`}
             .q-del-btn:hover { color: #ef4444 !important; opacity: 1 !important; background-color: rgba(239, 68, 68, 0.12) !important; }
-            .q-icon-btn { transition: opacity 0.15s ease, background-color 0.15s ease, transform 0.12s ease; }
+            .q-icon-btn { transition: opacity 0.15s ease, background-color 0.15s ease; }
             .q-icon-btn:hover { opacity: 0.85; background-color: ${withAlpha(textPrimary, theme.isDark ? 0.08 : 0.06)} !important; }
-            .q-icon-btn:active { transform: scale(0.94); }
+            .q-icon-btn:active { opacity: 0.7; }
           `}</style>
 
           {/* هدر شیشه‌ای صف پخش */}
@@ -823,133 +912,174 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
                 </div>
               </div>
 
-              {/* ابزارهای هدر */}
+              {/* ابزارهای هدر یکدست و منظم */}
               <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
-                {queue.length > 0 && (
+                {queue.length > 0 && isSelectMode ? (
                   <button
                     type="button"
                     className="q-icon-btn"
                     onClick={() => {
-                      setContextMenu(null);
-                      if (isSelectMode) {
-                        setIsSelectMode(false);
-                        setSelectedQueueIndices([]);
-                        lastSelectedAnchorRef.current = null;
-                      } else {
-                        setIsSelectMode(true);
-                        setConfirmClear(false);
-                        lastSelectedAnchorRef.current = null;
-                      }
+                      setIsSelectMode(false);
+                      setSelectedQueueIndices([]);
+                      lastSelectedAnchorRef.current = null;
                     }}
-                    title={isSelectMode ? (t.done || 'تایید') : (t.select || 'انتخاب')}
+                    title={t.done || 'تایید'}
                     style={{
-                      background: isSelectMode
-                        ? primaryColor
-                        : withAlpha(textPrimary, theme.isDark ? 0.07 : 0.05),
-                      border: isSelectMode
-                        ? 'none'
-                        : `1px solid ${withAlpha(textPrimary, 0.1)}`,
-                      color: isSelectMode ? (theme.colors.onPrimary || '#ffffff') : textPrimary,
+                      background: primaryColor,
+                      border: 'none',
+                      color: theme.colors.onPrimary || '#ffffff',
                       cursor: 'pointer',
-                      padding: '5px 10px',
+                      height: '30px',
+                      padding: '0 10px',
                       borderRadius: '9px',
                       display: 'inline-flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      gap: '5px',
+                      gap: '4px',
                       fontSize: '0.7188rem',
                       fontWeight: 600,
                       whiteSpace: 'nowrap',
                     }}
                   >
-                    <CheckSquare size={14} />
-                    <span>{isSelectMode ? (t.done || (isRTL ? 'تایید' : 'Done')) : (t.select || (isRTL ? 'انتخاب' : 'Select'))}</span>
+                    <Check size={14} />
+                    <span>{t.done || (isRTL ? 'تایید' : 'Done')}</span>
                   </button>
-                )}
+                ) : (
+                  <>
+                    {queue.length > 0 && (
+                      <button
+                        type="button"
+                        className="q-icon-btn"
+                        onClick={() => {
+                          setContextMenu(null);
+                          setIsSelectMode(true);
+                          setConfirmClear(false);
+                          lastSelectedAnchorRef.current = null;
+                        }}
+                        title={t.select || 'انتخاب'}
+                        aria-label={t.select || 'انتخاب'}
+                        style={{
+                          width: '30px',
+                          height: '30px',
+                          background: withAlpha(textPrimary, theme.isDark ? 0.055 : 0.035),
+                          border: `1px solid ${withAlpha(textPrimary, theme.isDark ? 0.1 : 0.08)}`,
+                          color: textSecondary,
+                          cursor: 'pointer',
+                          padding: 0,
+                          borderRadius: '9px',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        <CheckSquare size={15} />
+                      </button>
+                    )}
 
-                {queue.length > 2 && !isSelectMode && (
-                  <button
-                    type="button"
-                    className="q-icon-btn"
-                    onClick={onShuffleQueue}
-                    title={t.shuffleQueue || 'بر زدن صف'}
-                    style={{
-                      background: 'none',
-                      border: 'none',
-                      color: textSecondary,
-                      cursor: 'pointer',
-                      padding: '7px',
-                      borderRadius: '9px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                  >
-                    <Shuffle size={17} />
-                  </button>
-                )}
+                    {queue.length > 2 && (
+                      <button
+                        type="button"
+                        className="q-icon-btn"
+                        onClick={onShuffleQueue}
+                        title={t.shuffleQueue || 'بر زدن صف'}
+                        aria-label={t.shuffleQueue || 'بر زدن صف'}
+                        style={{
+                          width: '30px',
+                          height: '30px',
+                          background: withAlpha(textPrimary, theme.isDark ? 0.055 : 0.035),
+                          border: `1px solid ${withAlpha(textPrimary, theme.isDark ? 0.1 : 0.08)}`,
+                          color: textSecondary,
+                          cursor: 'pointer',
+                          padding: 0,
+                          borderRadius: '9px',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        <Shuffle size={15} />
+                      </button>
+                    )}
 
-                {onCreatePlaylist && displayQueue.length > 0 && !isSelectMode && (
-                  <button
-                    type="button"
-                    className="q-icon-btn"
-                    onClick={() => {
-                      setIsSavingPlaylist(!isSavingPlaylist);
-                      if (!playlistName) {
-                        setPlaylistName(
-                          (t.direction === 'ltr' || t.close === 'Close')
-                            ? `Queue - ${new Date().toLocaleDateString('en-US')}`
-                            : `صف پخش - ${new Date().toLocaleDateString('fa-IR')}`
-                        );
-                      }
-                    }}
-                    title={t.saveQueueAsPlaylist || 'ذخیره به عنوان پلی‌لیست'}
-                    style={{
-                      background: isSavingPlaylist ? withAlpha(primaryColor, 0.14) : 'none',
-                      border: 'none',
-                      color: isSavingPlaylist ? primaryColor : textSecondary,
-                      cursor: 'pointer',
-                      padding: '7px',
-                      borderRadius: '9px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                  >
-                    <BookmarkPlus size={17} />
-                  </button>
-                )}
+                    {onCreatePlaylist && displayQueue.length > 0 && (
+                      <button
+                        type="button"
+                        className="q-icon-btn"
+                        onClick={() => {
+                          setIsSavingPlaylist(!isSavingPlaylist);
+                          if (!playlistName) {
+                            setPlaylistName(
+                              (t.direction === 'ltr' || t.close === 'Close')
+                                ? `Queue - ${new Date().toLocaleDateString('en-US')}`
+                                : `صف پخش - ${new Date().toLocaleDateString('fa-IR')}`
+                            );
+                          }
+                        }}
+                        title={t.saveQueueAsPlaylist || 'ذخیره به عنوان پلی‌لیست'}
+                        aria-label={t.saveQueueAsPlaylist || 'ذخیره به عنوان پلی‌لیست'}
+                        style={{
+                          width: '30px',
+                          height: '30px',
+                          background: isSavingPlaylist
+                            ? withAlpha(primaryColor, 0.16)
+                            : withAlpha(textPrimary, theme.isDark ? 0.055 : 0.035),
+                          border: isSavingPlaylist
+                            ? `1px solid ${withAlpha(primaryColor, 0.35)}`
+                            : `1px solid ${withAlpha(textPrimary, theme.isDark ? 0.1 : 0.08)}`,
+                          color: isSavingPlaylist ? primaryColor : textSecondary,
+                          cursor: 'pointer',
+                          padding: 0,
+                          borderRadius: '9px',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        <BookmarkPlus size={15} />
+                      </button>
+                    )}
 
-                {queue.length > 0 && !isSelectMode && (
-                  <button
-                    type="button"
-                    className="q-icon-btn"
-                    onClick={() => {
-                      if (confirmClear) {
-                        onClearQueue();
-                        setConfirmClear(false);
-                      } else {
-                        setConfirmClear(true);
-                      }
-                    }}
-                    title={confirmClear ? t.clearQueueConfirm || 'حذف همه؟' : t.clearQueue || 'پاک کردن صف'}
-                    style={{
-                      background: confirmClear ? 'rgba(239, 68, 68, 0.15)' : 'none',
-                      border: confirmClear ? '1px solid rgba(239, 68, 68, 0.3)' : 'none',
-                      color: confirmClear ? '#ef4444' : textSecondary,
-                      cursor: 'pointer',
-                      padding: confirmClear ? '4px 8px' : '7px',
-                      borderRadius: '9px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '4px',
-                      fontSize: '0.6875rem',
-                      fontWeight: 600,
-                    }}
-                  >
-                    <Trash2 size={confirmClear ? 13 : 17} />
-                    {confirmClear && <span>{t.clearQueue || 'حذف'}</span>}
-                  </button>
+                    {queue.length > 0 && (
+                      <button
+                        type="button"
+                        className="q-icon-btn"
+                        onClick={() => {
+                          if (confirmClear) {
+                            onClearQueue();
+                            setConfirmClear(false);
+                          } else {
+                            setConfirmClear(true);
+                          }
+                        }}
+                        title={confirmClear ? t.clearQueueConfirm || 'حذف همه؟' : t.clearQueue || 'پاک کردن صف'}
+                        aria-label={t.clearQueue || 'پاک کردن صف'}
+                        style={{
+                          height: '30px',
+                          minWidth: '30px',
+                          background: confirmClear
+                            ? 'rgba(239, 68, 68, 0.16)'
+                            : withAlpha(textPrimary, theme.isDark ? 0.055 : 0.035),
+                          border: confirmClear
+                            ? '1px solid rgba(239, 68, 68, 0.36)'
+                            : `1px solid ${withAlpha(textPrimary, theme.isDark ? 0.1 : 0.08)}`,
+                          color: confirmClear ? '#ef4444' : textSecondary,
+                          cursor: 'pointer',
+                          padding: confirmClear ? '0 8px' : 0,
+                          borderRadius: '9px',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: '4px',
+                          fontSize: '0.6875rem',
+                          fontWeight: 600,
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        <Trash2 size={confirmClear ? 13 : 15} />
+                        {confirmClear && <span>{t.deleteShort || (isRTL ? 'حذف همه' : 'Clear')}</span>}
+                      </button>
+                    )}
+                  </>
                 )}
 
                 <button
@@ -957,24 +1087,27 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
                   className="q-icon-btn"
                   onClick={onClose}
                   title={t.close || 'بستن'}
+                  aria-label={t.close || 'بستن'}
                   style={{
-                    background: 'none',
-                    border: 'none',
+                    width: '30px',
+                    height: '30px',
+                    background: withAlpha(textPrimary, theme.isDark ? 0.055 : 0.035),
+                    border: `1px solid ${withAlpha(textPrimary, theme.isDark ? 0.1 : 0.08)}`,
                     color: textSecondary,
                     cursor: 'pointer',
-                    padding: '7px',
+                    padding: 0,
                     borderRadius: '9px',
-                    display: 'flex',
+                    display: 'inline-flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                   }}
                 >
-                  <X size={18} />
+                  <X size={16} />
                 </button>
               </div>
             </div>
 
-            {/* نوار انتخاب و حذف گروهی آهنگ‌های صف */}
+            {/* نوار عملیات انتخاب چندتایی: انتخاب همه، افزودن به پلی‌لیست و حذف */}
             <AnimatePresence>
               {isSelectMode && queue.length > 0 && (
                 <motion.div
@@ -986,7 +1119,7 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
-                    gap: '8px',
+                    gap: '6px',
                     padding: '6px 8px',
                     borderRadius: '11px',
                     backgroundColor: withAlpha(primaryColor, theme.isDark ? 0.12 : 0.08),
@@ -994,7 +1127,7 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
                     overflow: 'hidden',
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
                     <button
                       type="button"
                       onClick={() => {
@@ -1005,15 +1138,18 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
                         }
                       }}
                       style={{
-                        border: `1px solid ${borderColor}`,
+                        border: `1px solid ${allVisibleSelected ? primaryColor : borderColor}`,
                         backgroundColor: allVisibleSelected ? primaryColor : 'transparent',
                         color: allVisibleSelected ? theme.colors.onPrimary || '#fff' : textPrimary,
                         borderRadius: '8px',
-                        padding: '4px 10px',
+                        height: '30px',
+                        padding: '0 9px',
                         fontSize: '0.7188rem',
                         fontWeight: 600,
                         cursor: 'pointer',
                         whiteSpace: 'nowrap',
+                        display: 'inline-flex',
+                        alignItems: 'center',
                       }}
                     >
                       {allVisibleSelected
@@ -1023,6 +1159,7 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
                     <span
                       style={{
                         fontSize: '0.7188rem',
+                        fontWeight: 600,
                         color: textSecondary,
                         fontVariantNumeric: 'tabular-nums',
                         whiteSpace: 'nowrap',
@@ -1032,31 +1169,66 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
                     </span>
                   </div>
 
-                  <button
-                    type="button"
-                    disabled={selectedQueueIndices.length === 0}
-                    onClick={handleDeleteSelected}
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '5px',
-                      border: 'none',
-                      borderRadius: '8px',
-                      padding: '5px 10px',
-                      backgroundColor:
-                        selectedQueueIndices.length > 0
-                          ? '#ef4444'
-                          : withAlpha(textSecondary, 0.16),
-                      color: selectedQueueIndices.length > 0 ? '#ffffff' : textSecondary,
-                      fontSize: '0.7188rem',
-                      fontWeight: 600,
-                      cursor: selectedQueueIndices.length > 0 ? 'pointer' : 'not-allowed',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    <Trash2 size={13} />
-                    <span>{t.deleteSelected || (isRTL ? 'حذف انتخاب‌شده‌ها' : 'Delete Selected')}</span>
-                  </button>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
+                    {(onAddSongsToPlaylist || onAddSongToPlaylist || onCreatePlaylist) && (
+                      <button
+                        type="button"
+                        disabled={selectedQueueIndices.length === 0}
+                        onClick={handleOpenAddSelectedToPlaylist}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          border: 'none',
+                          borderRadius: '8px',
+                          height: '30px',
+                          padding: '0 9px',
+                          backgroundColor:
+                            selectedQueueIndices.length > 0
+                              ? primaryColor
+                              : withAlpha(textSecondary, 0.16),
+                          color:
+                            selectedQueueIndices.length > 0
+                              ? theme.colors.onPrimary || '#ffffff'
+                              : textSecondary,
+                          fontSize: '0.7188rem',
+                          fontWeight: 600,
+                          cursor: selectedQueueIndices.length > 0 ? 'pointer' : 'not-allowed',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        <FolderPlus size={13} />
+                        <span>{t.addToPlaylist || 'افزودن به لیست'}</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={selectedQueueIndices.length === 0}
+                      onClick={handleDeleteSelected}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        border: 'none',
+                        borderRadius: '8px',
+                        height: '30px',
+                        padding: '0 9px',
+                        backgroundColor:
+                          selectedQueueIndices.length > 0
+                            ? '#ef4444'
+                            : withAlpha(textSecondary, 0.16),
+                        color: selectedQueueIndices.length > 0 ? '#ffffff' : textSecondary,
+                        fontSize: '0.7188rem',
+                        fontWeight: 600,
+                        cursor: selectedQueueIndices.length > 0 ? 'pointer' : 'not-allowed',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      <Trash2 size={13} />
+                      <span>{t.deleteShort || (isRTL ? 'حذف' : 'Delete')}</span>
+                    </button>
+                  </div>
                 </motion.div>
               )}
             </AnimatePresence>
@@ -1134,9 +1306,9 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
               )}
             </AnimatePresence>
 
-            {/* پیام موفقیت ذخیره پلی‌لیست */}
+            {/* پیام موفقیت ذخیره یا افزودن به پلی‌لیست */}
             <AnimatePresence>
-              {savedSuccess && (
+              {feedbackMsg && (
                 <motion.div
                   initial={{ opacity: 0, y: -6 }}
                   animate={{ opacity: 1, y: 0 }}
@@ -1153,7 +1325,7 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
                   }}
                 >
                   <Check size={14} />
-                  <span>{t.playlistSaved || 'صف در پلی‌لیست ذخیره شد'}</span>
+                  <span>{feedbackMsg}</span>
                 </motion.div>
               )}
             </AnimatePresence>
@@ -1363,8 +1535,8 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
                       const pos = clampContextMenuPosition({
                         clientX: e.clientX,
                         clientY: e.clientY,
-                        menuWidth: 185,
-                        menuHeight: onPlayNextInQueue ? 170 : 132,
+                        menuWidth: 188,
+                        menuHeight: onPlayNextInQueue ? 206 : 168,
                         viewportWidth: window.innerWidth,
                         viewportHeight: window.innerHeight,
                         isRTL,
@@ -1379,7 +1551,7 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
                     style={{
                       display: 'flex',
                       alignItems: 'center',
-                      gap: '10px',
+                      gap: '9px',
                       padding: '8px 10px',
                       borderRadius: '13px',
                       backgroundColor: isItemDragged
@@ -1457,23 +1629,7 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
                       >
                         {isCurrent ? (
                           isPlaying ? (
-                            <div style={{ display: 'flex', alignItems: 'flex-end', gap: '2px', height: '14px' }}>
-                              <motion.div
-                                animate={{ height: ['4px', '14px', '6px', '12px', '4px'] }}
-                                transition={{ repeat: Infinity, duration: 0.85, ease: 'easeInOut' }}
-                                style={{ width: '2.5px', backgroundColor: primaryColor, borderRadius: '1px' }}
-                              />
-                              <motion.div
-                                animate={{ height: ['12px', '5px', '14px', '6px', '12px'] }}
-                                transition={{ repeat: Infinity, duration: 0.95, ease: 'easeInOut' }}
-                                style={{ width: '2.5px', backgroundColor: primaryColor, borderRadius: '1px' }}
-                              />
-                              <motion.div
-                                animate={{ height: ['7px', '13px', '4px', '14px', '7px'] }}
-                                transition={{ repeat: Infinity, duration: 0.75, ease: 'easeInOut' }}
-                                style={{ width: '2.5px', backgroundColor: primaryColor, borderRadius: '1px' }}
-                              />
-                            </div>
+                            <MiniEqualizer active={true} color={primaryColor} size="sm" />
                           ) : (
                             <Volume2 size={15} style={{ color: primaryColor }} />
                           )
@@ -1565,6 +1721,7 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
                         fontSize: '0.6875rem',
                         color: textSecondary,
                         fontVariantNumeric: 'tabular-nums',
+                        marginInlineEnd: '2px',
                         flexShrink: 0,
                       }}
                     >
@@ -1573,7 +1730,15 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
 
                     {/* حذف / منو / درگ (فقط برای آیتم‌های واقعی صف و خارج از حالت انتخاب) */}
                     {isQueueItem && !isSelectMode && (
-                      <>
+                      <div
+                        data-queue-no-drag="true"
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '2px',
+                          flexShrink: 0,
+                        }}
+                      >
                         <button
                           type="button"
                           className="q-del-btn"
@@ -1584,16 +1749,18 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
                           }}
                           title={t.removeFromQueue || 'حذف از صف'}
                           style={{
+                            width: '26px',
+                            height: '26px',
                             background: 'none',
                             border: 'none',
                             color: textSecondary,
                             cursor: 'pointer',
-                            padding: '5px',
-                            borderRadius: '6px',
-                            display: 'flex',
+                            padding: 0,
+                            borderRadius: '7px',
+                            display: 'inline-flex',
                             alignItems: 'center',
                             justifyContent: 'center',
-                            opacity: isMobile ? 0.84 : 0.68,
+                            opacity: isMobile ? 0.84 : 0.72,
                             transition: 'opacity 0.15s ease, color 0.15s ease, background-color 0.15s ease',
                             flexShrink: 0,
                           }}
@@ -1603,14 +1770,15 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
 
                         <button
                           type="button"
+                          className="q-icon-btn"
                           data-queue-no-drag="true"
                           onClick={(e) => {
                             e.stopPropagation();
                             const rect = e.currentTarget.getBoundingClientRect();
                             const pos = computeAnchorMenuPosition({
                               rect,
-                              menuWidth: 185,
-                              menuHeight: onPlayNextInQueue ? 170 : 132,
+                              menuWidth: 188,
+                              menuHeight: onPlayNextInQueue ? 206 : 168,
                               viewportWidth: window.innerWidth,
                               viewportHeight: window.innerHeight,
                               isRTL,
@@ -1624,13 +1792,15 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
                           }}
                           title={t.moreActions || 'Actions'}
                           style={{
+                            width: '26px',
+                            height: '26px',
                             background: 'none',
                             border: 'none',
                             color: textSecondary,
                             cursor: 'pointer',
-                            padding: '4px',
-                            borderRadius: '6px',
-                            display: 'flex',
+                            padding: 0,
+                            borderRadius: '7px',
+                            display: 'inline-flex',
                             alignItems: 'center',
                             justifyContent: 'center',
                             flexShrink: 0,
@@ -1643,13 +1813,13 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
                         <div
                           data-queue-handle="true"
                           style={{
+                            width: '26px',
+                            height: '26px',
                             color: isItemDragged ? primaryColor : textSecondary,
                             cursor: dragState ? 'grabbing' : 'grab',
-                            display: 'flex',
+                            display: 'inline-flex',
                             alignItems: 'center',
                             justifyContent: 'center',
-                            padding: '6px 5px',
-                            margin: '-2px -2px',
                             borderRadius: '7px',
                             flexShrink: 0,
                             touchAction: 'none',
@@ -1657,9 +1827,9 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
                           title={t.dragToReorder || ((t.direction === 'ltr' || t.close === 'Close') ? 'Drag to reorder' : 'بکشید برای جابه‌جایی')}
                           onClick={(e) => e.stopPropagation()}
                         >
-                          <GripVertical size={16} />
+                          <GripVertical size={15} />
                         </div>
-                      </>
+                      </div>
                     )}
                   </div>
                 );
@@ -1797,7 +1967,7 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
               <span>{t.play || 'پخش'}</span>
             </button>
 
-            {onPlayNextInQueue && menuQueueIndex !== currentQueueIndex && (
+            {onPlayNextInQueue && menuQueueIndex !== currentDisplayIndex && (
               <button
                 type="button"
                 className="q-icon-btn"
@@ -1823,6 +1993,36 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
               >
                 <ListStart size={15} />
                 <span>{t.playNext || 'پخش بعدی'}</span>
+              </button>
+            )}
+
+            {(onAddSongsToPlaylist || onAddSongToPlaylist || onCreatePlaylist) && (
+              <button
+                type="button"
+                className="q-icon-btn"
+                onClick={() => {
+                  const song = queue[menuQueueIndex];
+                  setContextMenu(null);
+                  if (song) openPlaylistPickerForSongs([song]);
+                }}
+                style={{
+                  width: '100%',
+                  padding: '8px 10px',
+                  borderRadius: '8px',
+                  border: 'none',
+                  background: 'transparent',
+                  color: textPrimary,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '9px',
+                  fontSize: '0.8125rem',
+                  fontWeight: 500,
+                  cursor: 'pointer',
+                  textAlign: 'start',
+                }}
+              >
+                <FolderPlus size={15} />
+                <span>{t.addToPlaylist || 'افزودن به لیست'}</span>
               </button>
             )}
 
@@ -1886,6 +2086,226 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
         );
       })()}
     </AnimatePresence>
+
+    {/* مودال افزودن آهنگ یا آهنگ‌های انتخاب‌شده صف به پلی‌لیست */}
+    {playlistTargetSongs && (
+      <div
+        onClick={(e) => {
+          e.stopPropagation();
+          setPlaylistTargetSongs(null);
+        }}
+        style={{
+          position: 'fixed',
+          inset: 0,
+          backgroundColor: 'rgba(0, 0, 0, 0.7)',
+          backdropFilter: 'blur(14px)',
+          WebkitBackdropFilter: 'blur(14px)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          zIndex: 1000040,
+          padding: '20px',
+          boxSizing: 'border-box',
+        }}
+      >
+        <div
+          role="dialog"
+          aria-modal="true"
+          dir={isRTL ? 'rtl' : 'ltr'}
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            backgroundColor: theme.colors.surfaceSolid || (theme.isDark ? '#18181c' : '#ffffff'),
+            border: `1px solid ${borderColor}`,
+            borderRadius: theme.radius?.xl || '20px',
+            padding: '20px 18px',
+            width: '100%',
+            maxWidth: '370px',
+            boxShadow: '0 24px 60px rgba(0, 0, 0, 0.55)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '12px',
+            fontFamily: theme.fonts?.main,
+            color: textPrimary,
+          }}
+        >
+          <div style={{ textAlign: 'center' }}>
+            <h3
+              style={{
+                margin: 0,
+                fontSize: '1rem',
+                fontWeight: 700,
+                color: textPrimary,
+              }}
+            >
+              {t.selectPlaylist || 'انتخاب پلی‌لیست'}
+            </h3>
+            <div
+              style={{
+                marginTop: '3px',
+                fontSize: '0.75rem',
+                color: textSecondary,
+                fontVariantNumeric: 'tabular-nums',
+              }}
+            >
+              {playlistTargetSongs.length} {t.songs || 'آهنگ'}
+            </div>
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '7px',
+              maxHeight: '210px',
+              overflowY: 'auto',
+            }}
+          >
+            {playlists.length === 0 ? (
+              <p
+                style={{
+                  margin: '6px 0',
+                  fontSize: '0.8125rem',
+                  color: textSecondary,
+                  textAlign: 'center',
+                }}
+              >
+                {t.noPlaylists || 'هیچ پلی‌لیستی وجود ندارد.'}
+              </p>
+            ) : (
+              playlists.map((pl) => {
+                const targetIds = new Set(playlistTargetSongs.map((s) => s.id));
+                const allAlreadyAdded = playlistTargetSongs.every((s) =>
+                  pl.songs.some((ps) => ps.id === s.id)
+                );
+                const someAlreadyAdded =
+                  !allAlreadyAdded && pl.songs.some((ps) => targetIds.has(ps.id));
+                const isPicked = pickedPlaylistId === pl.id;
+                return (
+                  <button
+                    key={pl.id}
+                    type="button"
+                    onClick={() => {
+                      setPickedPlaylistId(pl.id);
+                      setNewPlaylistTitle('');
+                    }}
+                    style={{
+                      width: '100%',
+                      padding: '10px 12px',
+                      borderRadius: theme.radius?.md || '12px',
+                      border: `1px solid ${isPicked ? primaryColor : borderColor}`,
+                      backgroundColor: isPicked
+                        ? withAlpha(primaryColor, 0.16)
+                        : withAlpha(textPrimary, theme.isDark ? 0.04 : 0.025),
+                      color: textPrimary,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '10px',
+                      fontSize: '0.8438rem',
+                      fontWeight: isPicked ? 600 : 500,
+                      cursor: 'pointer',
+                      textAlign: 'start',
+                    }}
+                  >
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {pl.name}{' '}
+                      <span style={{ fontSize: '0.75rem', color: textSecondary, fontVariantNumeric: 'tabular-nums' }}>
+                        ({pl.songs.length} {t.songs || 'آهنگ'})
+                      </span>
+                    </span>
+                    {allAlreadyAdded ? (
+                      <Check size={15} color={primaryColor} />
+                    ) : someAlreadyAdded ? (
+                      <span style={{ fontSize: '0.6875rem', color: primaryColor }}>•</span>
+                    ) : null}
+                  </button>
+                );
+              })
+            )}
+          </div>
+
+          {onCreatePlaylist && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                paddingTop: '6px',
+                borderTop: `1px solid ${borderColor}`,
+              }}
+            >
+              <Plus size={16} color={textSecondary} style={{ flexShrink: 0 }} />
+              <input
+                type="text"
+                value={newPlaylistTitle}
+                onChange={(e) => {
+                  setNewPlaylistTitle(e.target.value);
+                  if (e.target.value.trim()) setPickedPlaylistId(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && newPlaylistTitle.trim()) {
+                    e.preventDefault();
+                    handleConfirmAddSongsToPlaylist();
+                  }
+                }}
+                placeholder={t.newPlaylistPlaceholder || 'یا نام پلی‌لیست جدید...'}
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  padding: '8px 11px',
+                  borderRadius: '10px',
+                  border: `1px solid ${borderColor}`,
+                  backgroundColor: theme.colors.background,
+                  color: textPrimary,
+                  fontSize: '0.8125rem',
+                  outline: 'none',
+                }}
+              />
+            </div>
+          )}
+
+          <div style={{ display: 'flex', gap: '8px', marginTop: '2px' }}>
+            <button
+              type="button"
+              onClick={() => setPlaylistTargetSongs(null)}
+              style={{
+                flex: 1,
+                padding: '9px 12px',
+                borderRadius: '10px',
+                border: `1px solid ${borderColor}`,
+                backgroundColor: 'transparent',
+                color: textPrimary,
+                fontSize: '0.8438rem',
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              {t.cancel || 'لغو'}
+            </button>
+            <button
+              type="button"
+              disabled={!pickedPlaylistId && !newPlaylistTitle.trim()}
+              onClick={handleConfirmAddSongsToPlaylist}
+              style={{
+                flex: 1,
+                padding: '9px 12px',
+                borderRadius: '10px',
+                border: 'none',
+                backgroundColor: primaryColor,
+                color: theme.colors.onPrimary || '#ffffff',
+                fontSize: '0.8438rem',
+                fontWeight: 600,
+                cursor:
+                  !pickedPlaylistId && !newPlaylistTitle.trim() ? 'not-allowed' : 'pointer',
+                opacity: !pickedPlaylistId && !newPlaylistTitle.trim() ? 0.45 : 1,
+              }}
+            >
+              {t.add || 'افزودن'}
+            </button>
+          </div>
+        </div>
+      </div>
+    )}
     </>,
     document.body
   );

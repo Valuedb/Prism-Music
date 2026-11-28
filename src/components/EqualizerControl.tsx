@@ -211,9 +211,9 @@ export const EqualizerControl: React.FC<EqualizerControlProps> = ({
                       backgroundColor: isActive ? theme.colors.primary : theme.colors.background,
                       color: isActive ? (theme.colors.onPrimary || '#ffffff') : theme.colors.textPrimary,
                       fontSize: '0.8125rem',
-                      fontWeight: isActive ? '600' : 'normal',
+                      fontWeight: 600,
                       cursor: 'pointer',
-                      transition: 'all 0.2s',
+                      transition: 'background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease',
                     }}
                   >
                     {t[item.labelKey] || item.id}

@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildBrowserFolderLocationId,
+  buildBrowserSourceKey,
+  computeBrowserFolderSyncPlan,
   formatFolderBreadcrumb,
   inferFolderLocationNameFromFiles,
   isIgnoredFolderName,
@@ -49,3 +51,29 @@ test('buildBrowserFolderLocationId produces stable browser-folder identifiers', 
   assert.equal(buildBrowserFolderLocationId('موزیک‌های جدید'), 'browser-folder://موزیکهای-جدید');
   assert.equal(buildBrowserFolderLocationId('   '), 'browser-folder://music');
 });
+
+test('computeBrowserFolderSyncPlan detects newly added files, keeps edited tracks untouched, and removes deleted tracks', () => {
+  const locationId = 'browser-folder://my-music';
+  const keepKey = buildBrowserSourceKey(locationId, '/My Music/keep.mp3', 'keep.mp3');
+  const deletedKey = buildBrowserSourceKey(locationId, 'My Music/deleted.mp3', 'deleted.mp3');
+
+  const existingSongs = [
+    { id: 's-keep', sourcePath: keepKey, linkedFolderPath: locationId },
+    { id: 's-deleted', sourcePath: deletedKey, linkedFolderPath: locationId },
+    { id: 's-other', sourcePath: 'browser-folder://other/other.mp3', linkedFolderPath: 'browser-folder://other' },
+  ];
+
+  const incoming = [
+    { file: { name: 'keep.mp3' }, relativePath: 'My Music/keep.mp3' },
+    { file: { name: 'new-track.flac' }, relativePath: 'My Music/Rock/new-track.flac' },
+  ];
+
+  const plan = computeBrowserFolderSyncPlan(incoming, existingSongs, locationId);
+  assert.equal(plan.unchangedCount, 1);
+  assert.deepEqual(plan.removedIds, ['s-deleted']);
+  assert.deepEqual(
+    plan.newItems.map((i) => i.file.name),
+    ['new-track.flac']
+  );
+});
+

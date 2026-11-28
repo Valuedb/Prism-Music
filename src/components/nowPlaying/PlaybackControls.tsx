@@ -98,8 +98,9 @@ export const PlaybackControls = memo(({
 
       {/* دکمه اصلی پخش / توقف (Play/Pause) به سبک اپل موزیک */}
       <motion.button
-        whileTap={{ scale: 0.9 }}
-        whileHover={{ scale: 1.05 }}
+        whileTap={{ scale: 0.92 }}
+        whileHover={{ opacity: 0.92 }}
+        transition={{ duration: 0.14 }}
         onClick={onTogglePlay}
         title={isPlaying ? (t.pause || 'Pause') : (t.play || 'Play')}
         style={{
@@ -113,14 +114,16 @@ export const PlaybackControls = memo(({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
+          padding: 0,
+          lineHeight: 0,
           boxShadow: '0 8px 24px rgba(0, 0, 0, 0.35)',
           transition: 'box-shadow 0.2s ease',
         }}
       >
         {isPlaying ? (
-          <Pause size={32} fill="#000000" strokeWidth={0} />
+          <Pause size={32} fill="#000000" strokeWidth={0} style={{ display: 'block' }} />
         ) : (
-          <Play size={32} fill="#000000" strokeWidth={0} style={{ marginLeft: '3px' }} />
+          <Play size={32} fill="#000000" strokeWidth={0} style={{ marginLeft: '3px', display: 'block' }} />
         )}
       </motion.button>
 

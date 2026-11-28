@@ -102,6 +102,9 @@ export const Albums: React.FC<AlbumsProps> = ({
   const [filterQuery, setFilterQuery] = useState('');
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [focusedPlayId, setFocusedPlayId] = useState<string | null>(null);
+  const [isCompactList, setIsCompactList] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 780 : false
+  );
   const [ctxMenu, setCtxMenu] = useState<{
     album: AlbumGroup;
     position: ContextMenuPosition;
@@ -110,6 +113,12 @@ export const Albums: React.FC<AlbumsProps> = ({
   const menuTriggerRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const initialKey = initialAlbum?.key ?? null;
   const initialToken = initialAlbum?.token ?? null;
+
+  useEffect(() => {
+    const onResize = () => setIsCompactList(window.innerWidth < 780);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   useEffect(() => {
     if (initialKey !== null && initialToken !== null) {
@@ -266,9 +275,15 @@ export const Albums: React.FC<AlbumsProps> = ({
     withAlpha(mixHex(surfaceBase, theme.colors.primary, 0.08), theme.isDark ? 0.85 : 0.92);
 
   const gridGap = density === 'compact' ? '12px' : density === 'spacious' ? '20px' : '16px';
-  const listGap = density === 'compact' ? '6px' : density === 'spacious' ? '12px' : '8px';
   const listRowPadding =
-    density === 'compact' ? '8px 12px' : density === 'spacious' ? '13px 16px' : '10px 14px';
+    density === 'compact'
+      ? isCompactList ? '8px 12px' : '8px 16px'
+      : density === 'spacious'
+      ? isCompactList ? '12px 14px' : '13px 18px'
+      : isCompactList ? '10px 12px' : '10px 16px';
+  const listGridColumns = isCompactList
+    ? 'minmax(0, 1fr) auto'
+    : '30px minmax(0, 2fr) minmax(0, 1.3fr) 70px 78px 74px 74px';
 
   const currentAlbumKey = currentSong ? currentSong.album?.trim() || singlesLabel : null;
 
@@ -513,6 +528,8 @@ export const Albums: React.FC<AlbumsProps> = ({
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
+                      padding: 0,
+                      lineHeight: 0,
                     }}
                   >
                     <LayoutGrid size={15} />
@@ -535,6 +552,8 @@ export const Albums: React.FC<AlbumsProps> = ({
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
+                      padding: 0,
+                      lineHeight: 0,
                     }}
                   >
                     <List size={15} />
@@ -797,6 +816,9 @@ export const Albums: React.FC<AlbumsProps> = ({
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
+                            padding: 0,
+                            lineHeight: 0,
+                            boxSizing: 'border-box',
                             cursor: 'pointer',
                             opacity: showPlay || isMenuOpen ? 1 : 0,
                             pointerEvents: showPlay || isMenuOpen ? 'auto' : 'none',
@@ -832,7 +854,8 @@ export const Albums: React.FC<AlbumsProps> = ({
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
-                            paddingLeft: '2px',
+                            padding: 0,
+                            lineHeight: 0,
                             cursor: 'pointer',
                             opacity: showPlay ? 1 : 0,
                             pointerEvents: showPlay ? 'auto' : 'none',
@@ -840,7 +863,11 @@ export const Albums: React.FC<AlbumsProps> = ({
                             boxShadow: `0 6px 16px ${withAlpha(theme.colors.primary, 0.48)}`,
                           }}
                         >
-                          <Play size={16} fill={theme.colors.onPrimary || '#ffffff'} />
+                          <Play
+                            size={16}
+                            fill={theme.colors.onPrimary || '#ffffff'}
+                            style={{ marginLeft: '2px', display: 'block' }}
+                          />
                         </button>
                       </div>
 
@@ -912,8 +939,62 @@ export const Albums: React.FC<AlbumsProps> = ({
                 })}
               </div>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: listGap }}>
-                {filteredGroups.map((album) => {
+              <div
+                style={{
+                  backgroundColor: withAlpha(
+                    surfaceBase,
+                    theme.isDark ? 0.68 : 0.84
+                  ),
+                  backdropFilter: `blur(${glassBlur}px) saturate(170%)`,
+                  WebkitBackdropFilter: `blur(${glassBlur}px) saturate(170%)`,
+                  border: `1px solid ${theme.colors.border}`,
+                  borderRadius: theme.radius.xl || '18px',
+                  overflow: 'hidden',
+                  boxShadow: theme.isDark
+                    ? '0 8px 26px rgba(0, 0, 0, 0.28)'
+                    : '0 6px 22px rgba(0, 0, 0, 0.05)',
+                }}
+              >
+                {!isCompactList && (
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: listGridColumns,
+                      alignItems: 'center',
+                      gap: '12px',
+                      padding: '10px 16px',
+                      borderBottom: `1px solid ${theme.colors.border}`,
+                      fontSize: '0.72rem',
+                      fontWeight: 600,
+                      color: theme.colors.textSecondary,
+                      letterSpacing: '0.01em',
+                      backgroundColor: withAlpha(
+                        theme.colors.textPrimary,
+                        theme.isDark ? 0.03 : 0.02
+                      ),
+                    }}
+                  >
+                    <span style={{ textAlign: 'center' }}>#</span>
+                    <span style={{ textAlign: 'start' }}>
+                      {t.album || (isRTL ? 'آلبوم' : 'Album')}
+                    </span>
+                    <span style={{ textAlign: 'start' }}>
+                      {t.artist || (isRTL ? 'خواننده' : 'Artist')}
+                    </span>
+                    <span style={{ textAlign: 'center' }}>
+                      {t.year || (isRTL ? 'سال' : 'Year')}
+                    </span>
+                    <span style={{ textAlign: 'center' }}>
+                      {t.songs || (isRTL ? 'آهنگ‌ها' : 'Tracks')}
+                    </span>
+                    <span style={{ textAlign: 'end' }}>
+                      {t.durationLabel || (isRTL ? 'مدت زمان' : 'Duration')}
+                    </span>
+                    <span aria-hidden="true" />
+                  </div>
+                )}
+
+                {filteredGroups.map((album, idx) => {
                   const isHovered = hoveredId === album.key;
                   const isActiveAlbum = Boolean(
                     currentSong &&
@@ -922,6 +1003,15 @@ export const Albums: React.FC<AlbumsProps> = ({
                   );
                   const totalDur = formatTotalDuration(album.totalDuration);
                   const isMenuOpen = ctxMenu?.album.key === album.key;
+                  const hasNextDivider = idx < filteredGroups.length - 1;
+                  const rowBg = isActiveAlbum
+                    ? withAlpha(theme.colors.primary, theme.isDark ? 0.16 : 0.1)
+                    : isHovered || isMenuOpen
+                    ? withAlpha(
+                        theme.colors.textPrimary,
+                        theme.isDark ? 0.055 : 0.04
+                      )
+                    : 'transparent';
 
                   return (
                     <div
@@ -935,256 +1025,294 @@ export const Albums: React.FC<AlbumsProps> = ({
                       onMouseEnter={() => setHoveredId(album.key)}
                       onMouseLeave={() => setHoveredId(null)}
                       style={{
-                        display: 'flex',
+                        display: 'grid',
+                        gridTemplateColumns: listGridColumns,
                         alignItems: 'center',
-                        gap: '14px',
+                        gap: isCompactList ? '10px' : '12px',
                         padding: listRowPadding,
-                        backgroundColor: isActiveAlbum
-                          ? withAlpha(
-                              mixHex(surfaceBase, theme.colors.primary, theme.isDark ? 0.18 : 0.14),
-                              theme.isDark ? 0.72 : 0.85
-                            )
-                          : isHovered
-                          ? hoverBg
-                          : theme.colors.surface,
-                        backdropFilter: `blur(${glassBlur}px) saturate(170%)`,
-                        WebkitBackdropFilter: `blur(${glassBlur}px) saturate(170%)`,
-                        border: `1px solid ${
-                          isActiveAlbum
-                            ? theme.colors.primary
-                            : isHovered
-                            ? theme.colors.borderLight || withAlpha(theme.colors.primary, 0.35)
-                            : theme.colors.border
-                        }`,
-                        borderRadius: theme.radius.lg || '16px',
+                        backgroundColor: rowBg,
+                        borderBottom: hasNextDivider
+                          ? `1px solid ${withAlpha(
+                              theme.colors.border,
+                              theme.isDark ? 0.55 : 0.72
+                            )}`
+                          : 'none',
+                        boxShadow: isActiveAlbum
+                          ? `inset ${isRTL ? '-3px' : '3px'} 0 0 ${theme.colors.primary}`
+                          : 'none',
                         cursor: 'pointer',
                         position: 'relative',
-                        overflow: 'hidden',
-                        transition:
-                          'background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease',
-                        boxShadow: isActiveAlbum
-                          ? `0 6px 18px ${withAlpha(theme.colors.primary, 0.22)}`
-                          : 'none',
+                        transition: 'background-color 0.16s ease, box-shadow 0.16s ease',
                       }}
                     >
-                      {glassCardCovers && album.cover && (
+                      {!isCompactList && (
                         <div
-                          aria-hidden="true"
                           style={{
-                            position: 'absolute',
-                            inset: 0,
-                            borderRadius: theme.radius.lg || '16px',
-                            overflow: 'hidden',
-                            contain: 'strict',
-                            transform: 'translateZ(0)',
-                            pointerEvents: 'none',
-                            zIndex: 0,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            fontSize: '0.7813rem',
+                            fontWeight: isActiveAlbum ? 700 : 500,
+                            fontVariantNumeric: 'tabular-nums',
+                            color: isActiveAlbum
+                              ? theme.colors.primary
+                              : theme.colors.textSecondary,
                           }}
                         >
-                          <img
-                            src={album.cover}
-                            alt=""
-                            style={{
-                              position: 'absolute',
-                              inset: '-30px',
-                              width: 'calc(100% + 60px)',
-                              height: 'calc(100% + 60px)',
-                              objectFit: 'cover',
-                              filter: 'blur(26px) saturate(160%)',
-                              opacity: theme.isDark ? 0.26 : 0.16,
-                            }}
-                          />
-                          <div
-                            style={{
-                              position: 'absolute',
-                              inset: 0,
-                              backgroundColor: withAlpha(
-                                surfaceBase,
-                                theme.isDark ? 0.52 : 0.65
-                              ),
-                            }}
-                          />
+                          {isActiveAlbum ? (
+                            <MiniEqualizer
+                              active={isPlaying}
+                              color={theme.colors.primary}
+                              size="sm"
+                            />
+                          ) : (
+                            idx + 1
+                          )}
                         </div>
                       )}
 
                       <div
                         style={{
-                          position: 'relative',
-                          width: '52px',
-                          height: '52px',
-                          borderRadius: '10px',
-                          overflow: 'hidden',
-                          flexShrink: 0,
-                          border: `1.5px solid ${
-                            isActiveAlbum ? theme.colors.primary : theme.colors.border
-                          }`,
-                          zIndex: 1,
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '12px',
+                          minWidth: 0,
                         }}
                       >
-                        <CoverImage
-                          src={album.cover}
-                          alt={album.name}
-                          iconSize={20}
+                        <div
                           style={{
-                            width: '100%',
-                            height: '100%',
-                            objectFit: 'cover',
-                            display: 'block',
+                            position: 'relative',
+                            width: '44px',
+                            height: '44px',
+                            minWidth: '44px',
+                            minHeight: '44px',
+                            borderRadius: '10px',
+                            overflow: 'hidden',
+                            flexShrink: 0,
+                            border: `${isActiveAlbum ? '1.5px' : '1px'} solid ${
+                              isActiveAlbum ? theme.colors.primary : theme.colors.border
+                            }`,
+                            boxShadow: isActiveAlbum
+                              ? `0 4px 12px ${withAlpha(theme.colors.primary, 0.28)}`
+                              : '0 2px 8px rgba(0, 0, 0, 0.14)',
                           }}
-                        />
-                        {isActiveAlbum && (
-                          <div
+                        >
+                          <CoverImage
+                            src={album.cover}
+                            alt={album.name}
+                            iconSize={18}
                             style={{
-                              position: 'absolute',
-                              inset: 0,
-                              backgroundColor: 'rgba(0, 0, 0, 0.48)',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              pointerEvents: 'none',
+                              width: '100%',
+                              height: '100%',
+                              objectFit: 'cover',
+                              display: 'block',
+                            }}
+                          />
+                          {isCompactList && isActiveAlbum && (
+                            <div
+                              style={{
+                                position: 'absolute',
+                                inset: 0,
+                                backgroundColor: 'rgba(0, 0, 0, 0.48)',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                pointerEvents: 'none',
+                              }}
+                            >
+                              <MiniEqualizer active={isPlaying} color="#ffffff" size="sm" />
+                            </div>
+                          )}
+                        </div>
+
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div
+                            title={album.name}
+                            style={{
+                              fontSize: '0.9063rem',
+                              fontWeight: 700,
+                              color: isActiveAlbum
+                                ? theme.colors.primary
+                                : theme.colors.textPrimary,
+                              ...getBidiTruncateStyle(album.name, isRTL),
                             }}
                           >
-                            <MiniEqualizer active={isPlaying} color="#ffffff" size="sm" />
+                            {album.name}
                           </div>
-                        )}
+                          {isCompactList && (
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '5px',
+                                marginTop: '2px',
+                                fontSize: '0.75rem',
+                                color: theme.colors.textSecondary,
+                                fontVariantNumeric: 'tabular-nums',
+                                minWidth: 0,
+                                flexWrap: 'wrap',
+                              }}
+                            >
+                              <span
+                                title={album.artist}
+                                style={{
+                                  display: 'inline-block',
+                                  maxWidth: '170px',
+                                  ...getBidiTruncateStyle(album.artist, isRTL),
+                                }}
+                              >
+                                {album.artist}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span>
+                                {album.songs.length} {t.tracksCount || 'آهنگ'}
+                              </span>
+                              {album.year && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span>{album.year}</span>
+                                </>
+                              )}
+                            </div>
+                          )}
+                        </div>
                       </div>
 
-                      <div style={{ flex: 1, minWidth: 0, position: 'relative', zIndex: 1 }}>
-                        <div
-                          title={album.name}
-                          style={{
-                            fontSize: '0.9375rem',
-                            fontWeight: 700,
-                            color: isActiveAlbum ? theme.colors.primary : theme.colors.textPrimary,
-                            ...getBidiTruncateStyle(album.name, isRTL),
-                          }}
-                        >
-                          {album.name}
-                        </div>
-                        <div
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '5px',
-                            marginTop: '3px',
-                            fontSize: '0.7813rem',
-                            color: theme.colors.textSecondary,
-                            fontVariantNumeric: 'tabular-nums',
-                            minWidth: 0,
-                            flexWrap: 'wrap',
-                          }}
-                        >
+                      {!isCompactList && (
+                        <>
                           <span
                             title={album.artist}
                             style={{
-                              display: 'inline-block',
-                              maxWidth: '240px',
+                              fontSize: '0.8125rem',
+                              color: theme.colors.textSecondary,
+                              fontWeight: 500,
+                              minWidth: 0,
                               ...getBidiTruncateStyle(album.artist, isRTL),
                             }}
                           >
                             {album.artist}
                           </span>
-                          <span aria-hidden="true">·</span>
-                          <span>
-                            {album.songs.length} {t.tracksCount || 'آهنگ'}
+                          <span
+                            style={{
+                              textAlign: 'center',
+                              fontSize: '0.7813rem',
+                              color: theme.colors.textSecondary,
+                              fontVariantNumeric: 'tabular-nums',
+                            }}
+                          >
+                            {album.year || '—'}
                           </span>
-                          {album.year && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span>{album.year}</span>
-                            </>
-                          )}
-                        </div>
-                      </div>
-
-                      {totalDur && (
-                        <span
-                          style={{
-                            position: 'relative',
-                            zIndex: 1,
-                            fontSize: '0.75rem',
-                            color: theme.colors.textSecondary,
-                            fontVariantNumeric: 'tabular-nums',
-                            flexShrink: 0,
-                          }}
-                        >
-                          {totalDur}
-                        </span>
+                          <span
+                            style={{
+                              textAlign: 'center',
+                              fontSize: '0.8125rem',
+                              color: theme.colors.textSecondary,
+                              fontVariantNumeric: 'tabular-nums',
+                            }}
+                          >
+                            {album.songs.length}
+                          </span>
+                          <span
+                            style={{
+                              textAlign: 'end',
+                              fontSize: '0.7813rem',
+                              color: theme.colors.textSecondary,
+                              fontVariantNumeric: 'tabular-nums',
+                            }}
+                          >
+                            {totalDur || '—'}
+                          </span>
+                        </>
                       )}
 
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (album.songs.length > 0) {
-                            onPlaySongFromList(album.songs[0], album.songs);
-                          }
-                        }}
-                        aria-label={`${t.playAll || 'پخش همه'} — ${album.name}`}
-                        title={t.playAll || 'پخش همه'}
+                      <div
                         style={{
-                          position: 'relative',
-                          zIndex: 1,
-                          width: '36px',
-                          height: '36px',
-                          borderRadius: '50%',
-                          border:
-                            isHovered || isActiveAlbum
-                              ? 'none'
-                              : `1px solid ${withAlpha(theme.colors.primary, 0.28)}`,
-                          backgroundColor:
-                            isHovered || isActiveAlbum
-                              ? theme.colors.primary
-                              : withAlpha(theme.colors.primary, theme.isDark ? 0.14 : 0.1),
-                          color:
-                            isHovered || isActiveAlbum
-                              ? theme.colors.onPrimary || '#ffffff'
-                              : theme.colors.primary,
                           display: 'flex',
                           alignItems: 'center',
-                          justifyContent: 'center',
-                          cursor: 'pointer',
+                          justifyContent: 'flex-end',
+                          gap: '6px',
                           flexShrink: 0,
-                          transition:
-                            'background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease',
                         }}
                       >
-                        <Play size={15} fill="currentColor" />
-                      </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (album.songs.length > 0) {
+                              onPlaySongFromList(album.songs[0], album.songs);
+                            }
+                          }}
+                          aria-label={`${t.playAll || 'پخش همه'} — ${album.name}`}
+                          title={t.playAll || 'پخش همه'}
+                          style={{
+                            width: '32px',
+                            height: '32px',
+                            borderRadius: '50%',
+                            border:
+                              isHovered || isActiveAlbum
+                                ? '1px solid transparent'
+                                : `1px solid ${withAlpha(theme.colors.primary, 0.24)}`,
+                            backgroundColor:
+                              isHovered || isActiveAlbum
+                                ? theme.colors.primary
+                                : withAlpha(theme.colors.primary, theme.isDark ? 0.14 : 0.09),
+                            color:
+                              isHovered || isActiveAlbum
+                                ? theme.colors.onPrimary || '#ffffff'
+                                : theme.colors.primary,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            padding: 0,
+                            lineHeight: 0,
+                            boxSizing: 'border-box',
+                            cursor: 'pointer',
+                            flexShrink: 0,
+                            transition:
+                              'background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease',
+                          }}
+                        >
+                          <Play
+                            size={13}
+                            fill="currentColor"
+                            style={{ marginLeft: '1.5px', display: 'block' }}
+                          />
+                        </button>
 
-                      <button
-                        ref={(el) => {
-                          menuTriggerRefs.current[album.key] = el;
-                        }}
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (isMenuOpen) setCtxMenu(null);
-                          else openAlbumMenu(album, e.currentTarget.getBoundingClientRect());
-                        }}
-                        aria-label={t.moreActions || 'Actions'}
-                        title={t.moreActions || 'Actions'}
-                        style={{
-                          position: 'relative',
-                          zIndex: 1,
-                          width: '32px',
-                          height: '32px',
-                          borderRadius: '50%',
-                          border: 'none',
-                          backgroundColor: isMenuOpen
-                            ? withAlpha(theme.colors.primary, 0.16)
-                            : 'transparent',
-                          color: isMenuOpen ? theme.colors.primary : theme.colors.textSecondary,
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          cursor: 'pointer',
-                          flexShrink: 0,
-                          transition: 'background-color 0.16s ease, color 0.16s ease',
-                        }}
-                      >
-                        <MoreHorizontal size={17} />
-                      </button>
+                        <button
+                          ref={(el) => {
+                            menuTriggerRefs.current[album.key] = el;
+                          }}
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (isMenuOpen) setCtxMenu(null);
+                            else openAlbumMenu(album, e.currentTarget.getBoundingClientRect());
+                          }}
+                          aria-label={t.moreActions || 'Actions'}
+                          title={t.moreActions || 'Actions'}
+                          style={{
+                            width: '30px',
+                            height: '30px',
+                            borderRadius: '50%',
+                            border: 'none',
+                            backgroundColor: isMenuOpen
+                              ? withAlpha(theme.colors.primary, 0.16)
+                              : 'transparent',
+                            color: isMenuOpen ? theme.colors.primary : theme.colors.textSecondary,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            padding: 0,
+                            lineHeight: 0,
+                            cursor: 'pointer',
+                            flexShrink: 0,
+                            transition: 'background-color 0.16s ease, color 0.16s ease',
+                          }}
+                        >
+                          <MoreHorizontal size={16} />
+                        </button>
+                      </div>
                     </div>
                   );
                 })}

@@ -70,3 +70,69 @@ export const buildBrowserFolderLocationId = (folderName: string): string => {
     .replace(/[^a-z0-9\u0600-\u06ff_-]/g, '');
   return `browser-folder://${clean || 'music'}`;
 };
+
+export const buildBrowserSourceKey = (
+  locationId: string,
+  relativePath: string | undefined,
+  fileName: string
+): string => {
+  const cleanRoot = locationId.replace(/\/+$/, '');
+  const cleanRel = (relativePath || fileName).replace(/^\/+/, '');
+  return `${cleanRoot}/${cleanRel}`;
+};
+
+export interface BrowserFolderItemLike {
+  file: { name: string };
+  relativePath?: string;
+}
+
+export interface TrackedBrowserSongLike {
+  id: string;
+  sourcePath?: string;
+  linkedFolderPath?: string;
+}
+
+/**
+ * محاسبه دقیق تغییرات یک پوشه متصل مرورگر:
+ * - فایل‌های جدیدی که هنوز در کتابخانه نیستند
+ * - آهنگ‌هایی که از پوشه حذف شده‌اند
+ */
+export const computeBrowserFolderSyncPlan = <T extends BrowserFolderItemLike>(
+  items: readonly T[],
+  existingSongs: readonly TrackedBrowserSongLike[],
+  locationId: string
+): {
+  newItems: T[];
+  removedIds: string[];
+  unchangedCount: number;
+} => {
+  const incomingKeys = new Set<string>();
+  const itemKeys = items.map((item) => {
+    const key = buildBrowserSourceKey(locationId, item.relativePath, item.file.name);
+    incomingKeys.add(key);
+    return key;
+  });
+
+  const existingForLocation = existingSongs.filter(
+    (s) => s.linkedFolderPath === locationId && Boolean(s.sourcePath)
+  );
+  const existingKeys = new Set(existingForLocation.map((s) => s.sourcePath!));
+
+  const removedIds = existingForLocation
+    .filter((s) => s.sourcePath && !incomingKeys.has(s.sourcePath))
+    .map((s) => s.id);
+
+  const newItems: T[] = [];
+  let unchangedCount = 0;
+
+  items.forEach((item, index) => {
+    if (existingKeys.has(itemKeys[index])) {
+      unchangedCount += 1;
+    } else {
+      newItems.push(item);
+    }
+  });
+
+  return { newItems, removedIds, unchangedCount };
+};
+

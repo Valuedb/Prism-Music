@@ -1,6 +1,7 @@
 import type { Song } from '../types';
 import { saveAudioBlob } from '../storage/mediaStore';
 import { assignBatchAddedAt } from './smartPlaylists';
+import { buildBrowserSourceKey } from './smartLibraryScanner';
 
 /** تبدیل Blob تصویر کاور به Data URL فشرده (حداکثر ۳۶۰ پیکسل) برای ماندگاری همیشگی در localStorage */
 export const blobToCompactDataUrl = (blob: Blob): Promise<string> =>
@@ -242,8 +243,12 @@ export const extractSongsStreaming = async (
       slice.map((entry) =>
         extractSongFromFile(entry.file, entry.folder ?? options?.fallbackFolder, {
           linkedFolderPath: options?.linkedFolderPath,
-          sourcePath: entry.relativePath && options?.linkedFolderPath
-            ? `${options.linkedFolderPath}/${entry.relativePath}`
+          sourcePath: options?.linkedFolderPath
+            ? buildBrowserSourceKey(
+                options.linkedFolderPath,
+                entry.relativePath,
+                entry.file.name
+              )
             : undefined,
         })
       )

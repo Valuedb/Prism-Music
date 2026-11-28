@@ -730,7 +730,6 @@ export const SearchBar = ({
         </motion.button>
       ) : (
         <motion.button
-          whileHover={{ scale: 1.05 }}
           whileTap={{ scale: 0.94 }}
           onClick={handleOpen}
           aria-label={t.search || 'Search'}
@@ -927,7 +926,7 @@ export const SearchBar = ({
                           fontWeight: '600',
                           color: isSelectMode ? onPrimaryColor : textColor,
                           cursor: 'pointer',
-                          transition: 'all 0.15s ease',
+                          transition: 'background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease',
                           flexShrink: 0,
                         }}
                       >
@@ -948,7 +947,7 @@ export const SearchBar = ({
                         fontWeight: '600',
                         color: textMuted,
                         cursor: 'pointer',
-                        transition: 'all 0.15s ease',
+                        transition: 'background-color 0.15s ease, color 0.15s ease',
                         flexShrink: 0,
                       }}
                       onMouseEnter={(e) => {
@@ -1292,7 +1291,7 @@ export const SearchBar = ({
                                   : 'rgba(0, 0, 0, 0.05)',
                                 color: isSelected ? onPrimaryColor : textMuted,
                                 cursor: 'pointer',
-                                transition: 'all 0.15s ease',
+                                transition: 'background-color 0.15s ease, color 0.15s ease',
                                 whiteSpace: 'nowrap',
                                 flexShrink: 0,
                               }}
@@ -1388,7 +1387,7 @@ export const SearchBar = ({
                                     cursor: 'pointer',
                                     fontSize: '0.8125rem',
                                     color: textColor,
-                                    transition: 'all 0.15s ease',
+                                    transition: 'background-color 0.15s ease, border-color 0.15s ease',
                                   }}
                                   onMouseEnter={(e) => {
                                     e.currentTarget.style.backgroundColor = isDark
@@ -1552,6 +1551,8 @@ export const SearchBar = ({
                                               display: 'flex',
                                               alignItems: 'center',
                                               justifyContent: 'center',
+                                              padding: 0,
+                                              lineHeight: 0,
                                               cursor: 'pointer',
                                             }}
                                           >
@@ -1574,6 +1575,8 @@ export const SearchBar = ({
                                               display: 'flex',
                                               alignItems: 'center',
                                               justifyContent: 'center',
+                                              padding: 0,
+                                              lineHeight: 0,
                                               cursor: 'pointer',
                                             }}
                                           >
@@ -1595,10 +1598,12 @@ export const SearchBar = ({
                                             display: 'flex',
                                             alignItems: 'center',
                                             justifyContent: 'center',
+                                            padding: 0,
+                                            lineHeight: 0,
                                             cursor: 'pointer',
                                           }}
                                         >
-                                          <Play size={15} />
+                                          <Play size={15} style={{ marginLeft: '1.5px', display: 'block' }} />
                                         </button>
                                       </div>
                                     )}
@@ -1791,6 +1796,8 @@ export const SearchBar = ({
                                                       display: 'flex',
                                                       alignItems: 'center',
                                                       justifyContent: 'center',
+                                                      padding: 0,
+                                                      lineHeight: 0,
                                                       cursor: 'pointer',
                                                     }}
                                                   >
@@ -1813,6 +1820,8 @@ export const SearchBar = ({
                                                       display: 'flex',
                                                       alignItems: 'center',
                                                       justifyContent: 'center',
+                                                      padding: 0,
+                                                      lineHeight: 0,
                                                       cursor: 'pointer',
                                                     }}
                                                   >
@@ -1834,10 +1843,12 @@ export const SearchBar = ({
                                                     display: 'flex',
                                                     alignItems: 'center',
                                                     justifyContent: 'center',
+                                                    padding: 0,
+                                                    lineHeight: 0,
                                                     cursor: 'pointer',
                                                   }}
                                                 >
-                                                  <Play size={15} />
+                                                  <Play size={15} style={{ marginLeft: '1.5px', display: 'block' }} />
                                                 </button>
                                               </div>
                                             )}
@@ -1949,12 +1960,18 @@ export const SearchBar = ({
                                                 display: 'flex',
                                                 alignItems: 'center',
                                                 justifyContent: 'center',
+                                                padding: 0,
+                                                lineHeight: 0,
                                                 cursor: 'pointer',
                                                 color: primaryColor,
                                                 flexShrink: 0,
                                               }}
                                             >
-                                              <Play size={14} fill={primaryColor} />
+                                              <Play
+                                                size={14}
+                                                fill={primaryColor}
+                                                style={{ marginLeft: '1.5px', display: 'block' }}
+                                              />
                                             </button>
                                           )}
                                           <ArrowUpRight
@@ -2068,12 +2085,18 @@ export const SearchBar = ({
                                                 display: 'flex',
                                                 alignItems: 'center',
                                                 justifyContent: 'center',
+                                                padding: 0,
+                                                lineHeight: 0,
                                                 cursor: 'pointer',
                                                 color: primaryColor,
                                                 flexShrink: 0,
                                               }}
                                             >
-                                              <Play size={14} fill={primaryColor} />
+                                              <Play
+                                                size={14}
+                                                fill={primaryColor}
+                                                style={{ marginLeft: '1.5px', display: 'block' }}
+                                              />
                                             </button>
                                           )}
                                           <ArrowUpRight
@@ -2189,12 +2212,18 @@ export const SearchBar = ({
                                                 display: 'flex',
                                                 alignItems: 'center',
                                                 justifyContent: 'center',
+                                                padding: 0,
+                                                lineHeight: 0,
                                                 cursor: 'pointer',
                                                 color: primaryColor,
                                                 flexShrink: 0,
                                               }}
                                             >
-                                              <Play size={14} fill={primaryColor} />
+                                              <Play
+                                                size={14}
+                                                fill={primaryColor}
+                                                style={{ marginLeft: '1.5px', display: 'block' }}
+                                              />
                                             </button>
                                           )}
                                           <ArrowUpRight
@@ -2309,12 +2338,18 @@ export const SearchBar = ({
                                                 display: 'flex',
                                                 alignItems: 'center',
                                                 justifyContent: 'center',
+                                                padding: 0,
+                                                lineHeight: 0,
                                                 cursor: 'pointer',
                                                 color: primaryColor,
                                                 flexShrink: 0,
                                               }}
                                             >
-                                              <Play size={14} fill={primaryColor} />
+                                              <Play
+                                                size={14}
+                                                fill={primaryColor}
+                                                style={{ marginLeft: '1.5px', display: 'block' }}
+                                              />
                                             </button>
                                           )}
                                           <ArrowUpRight

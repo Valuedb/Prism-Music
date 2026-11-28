@@ -94,6 +94,7 @@ interface FullScreenPlayerProps {
   onShuffleQueue?: () => void;
   playlists?: Playlist[];
   onAddSongToPlaylist?: (playlistId: string, song: Song) => void;
+  onAddSongsToPlaylist?: (playlistId: string, songs: Song[]) => void;
   onCreatePlaylist?: (name: string, songs: Song[]) => void;
   onUpdateSong?: (updatedSong: Song) => void;
   onDeleteSong?: (id: string) => void;
@@ -272,6 +273,7 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = memo(({
   onShuffleQueue,
   playlists = [],
   onAddSongToPlaylist,
+  onAddSongsToPlaylist,
   onCreatePlaylist,
   onUpdateSong,
   onDeleteSong,
@@ -1676,7 +1678,7 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = memo(({
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  gap: isMobile ? '16px' : '34px',
+                  gap: isMobile ? '14px' : '26px',
                   padding: '0 4px',
                   width: '100%',
                   boxSizing: 'border-box',
@@ -1946,6 +1948,9 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = memo(({
             onReorderQueue={handleReorderQueue}
             onClearQueue={handleClearQueue}
             onShuffleQueue={handleShuffleQueue}
+            playlists={playlists}
+            onAddSongToPlaylist={onAddSongToPlaylist}
+            onAddSongsToPlaylist={onAddSongsToPlaylist}
             onCreatePlaylist={onCreatePlaylist}
             theme={theme}
             t={t}

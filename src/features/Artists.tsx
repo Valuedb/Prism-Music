@@ -100,6 +100,9 @@ export const Artists: React.FC<ArtistsProps> = ({
   const [filterQuery, setFilterQuery] = useState('');
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [focusedPlayId, setFocusedPlayId] = useState<string | null>(null);
+  const [isCompactList, setIsCompactList] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 740 : false
+  );
   const [ctxMenu, setCtxMenu] = useState<{
     artist: ArtistGroup;
     position: ContextMenuPosition;
@@ -108,6 +111,12 @@ export const Artists: React.FC<ArtistsProps> = ({
   const menuTriggerRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const initialName = initialArtist?.name ?? null;
   const initialToken = initialArtist?.token ?? null;
+
+  useEffect(() => {
+    const onResize = () => setIsCompactList(window.innerWidth < 740);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   useEffect(() => {
     if (initialName !== null && initialToken !== null) {
@@ -239,14 +248,17 @@ export const Artists: React.FC<ArtistsProps> = ({
   const surfaceBase = theme.isDark
     ? theme.colors.surfaceSolid || theme.colors.background
     : mixHex('#ffffff', theme.colors.surfaceSolid || '#f5f5f7', 0.72);
-  const hoverBg =
-    theme.colors.surfaceHover ||
-    withAlpha(mixHex(surfaceBase, theme.colors.primary, 0.08), theme.isDark ? 0.85 : 0.92);
 
   const gridGap = density === 'compact' ? '12px' : density === 'spacious' ? '20px' : '16px';
-  const listGap = density === 'compact' ? '6px' : density === 'spacious' ? '12px' : '8px';
   const listRowPadding =
-    density === 'compact' ? '8px 12px' : density === 'spacious' ? '13px 16px' : '10px 14px';
+    density === 'compact'
+      ? isCompactList ? '8px 12px' : '8px 16px'
+      : density === 'spacious'
+      ? isCompactList ? '12px 14px' : '13px 18px'
+      : isCompactList ? '10px 12px' : '10px 16px';
+  const listGridColumns = isCompactList
+    ? 'minmax(0, 1fr) auto'
+    : '30px minmax(0, 2.2fr) 92px 92px 76px 74px';
 
   const currentArtistKey = currentSong
     ? currentSong.artist?.trim() || (t.unknownArtist || 'خواننده نامشخص')
@@ -486,6 +498,8 @@ export const Artists: React.FC<ArtistsProps> = ({
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
+                      padding: 0,
+                      lineHeight: 0,
                     }}
                   >
                     <LayoutGrid size={15} />
@@ -508,6 +522,8 @@ export const Artists: React.FC<ArtistsProps> = ({
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
+                      padding: 0,
+                      lineHeight: 0,
                     }}
                   >
                     <List size={15} />
@@ -654,6 +670,9 @@ export const Artists: React.FC<ArtistsProps> = ({
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'center',
+                          padding: 0,
+                          lineHeight: 0,
+                          boxSizing: 'border-box',
                           cursor: 'pointer',
                           opacity: showPlay || isMenuOpen ? 1 : 0,
                           pointerEvents: showPlay || isMenuOpen ? 'auto' : 'none',
@@ -800,7 +819,9 @@ export const Artists: React.FC<ArtistsProps> = ({
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
-                            paddingLeft: '2px',
+                            padding: 0,
+                            lineHeight: 0,
+                            boxSizing: 'border-box',
                             cursor: 'pointer',
                             opacity: showPlay ? 1 : 0,
                             pointerEvents: showPlay ? 'auto' : 'none',
@@ -809,7 +830,11 @@ export const Artists: React.FC<ArtistsProps> = ({
                             zIndex: 2,
                           }}
                         >
-                          <Play size={15} fill={theme.colors.onPrimary || '#ffffff'} />
+                          <Play
+                            size={15}
+                            fill={theme.colors.onPrimary || '#ffffff'}
+                            style={{ marginLeft: '2px', display: 'block' }}
+                          />
                         </button>
                       </div>
 
@@ -864,8 +889,59 @@ export const Artists: React.FC<ArtistsProps> = ({
                 })}
               </div>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: listGap }}>
-                {filteredGroups.map((artist) => {
+              <div
+                style={{
+                  backgroundColor: withAlpha(
+                    surfaceBase,
+                    theme.isDark ? 0.68 : 0.84
+                  ),
+                  backdropFilter: `blur(${glassBlur}px) saturate(170%)`,
+                  WebkitBackdropFilter: `blur(${glassBlur}px) saturate(170%)`,
+                  border: `1px solid ${theme.colors.border}`,
+                  borderRadius: theme.radius.xl || '18px',
+                  overflow: 'hidden',
+                  boxShadow: theme.isDark
+                    ? '0 8px 26px rgba(0, 0, 0, 0.28)'
+                    : '0 6px 22px rgba(0, 0, 0, 0.05)',
+                }}
+              >
+                {!isCompactList && (
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: listGridColumns,
+                      alignItems: 'center',
+                      gap: '12px',
+                      padding: '10px 16px',
+                      borderBottom: `1px solid ${theme.colors.border}`,
+                      fontSize: '0.72rem',
+                      fontWeight: 600,
+                      color: theme.colors.textSecondary,
+                      letterSpacing: '0.01em',
+                      backgroundColor: withAlpha(
+                        theme.colors.textPrimary,
+                        theme.isDark ? 0.03 : 0.02
+                      ),
+                    }}
+                  >
+                    <span style={{ textAlign: 'center' }}>#</span>
+                    <span style={{ textAlign: 'start' }}>
+                      {t.artist || (isRTL ? 'خواننده' : 'Artist')}
+                    </span>
+                    <span style={{ textAlign: 'center' }}>
+                      {t.albums || (isRTL ? 'آلبوم‌ها' : 'Albums')}
+                    </span>
+                    <span style={{ textAlign: 'center' }}>
+                      {t.songs || (isRTL ? 'آهنگ‌ها' : 'Tracks')}
+                    </span>
+                    <span style={{ textAlign: 'end' }}>
+                      {t.durationLabel || (isRTL ? 'مدت زمان' : 'Duration')}
+                    </span>
+                    <span aria-hidden="true" />
+                  </div>
+                )}
+
+                {filteredGroups.map((artist, idx) => {
                   const isHovered = hoveredId === artist.name;
                   const isActiveArtist = Boolean(
                     currentSong &&
@@ -874,6 +950,15 @@ export const Artists: React.FC<ArtistsProps> = ({
                   );
                   const totalDur = formatTotalDuration(artist.totalDuration);
                   const isMenuOpen = ctxMenu?.artist.name === artist.name;
+                  const hasNextDivider = idx < filteredGroups.length - 1;
+                  const rowBg = isActiveArtist
+                    ? withAlpha(theme.colors.primary, theme.isDark ? 0.16 : 0.1)
+                    : isHovered || isMenuOpen
+                    ? withAlpha(
+                        theme.colors.textPrimary,
+                        theme.isDark ? 0.055 : 0.04
+                      )
+                    : 'transparent';
 
                   return (
                     <div
@@ -887,251 +972,281 @@ export const Artists: React.FC<ArtistsProps> = ({
                       onMouseEnter={() => setHoveredId(artist.name)}
                       onMouseLeave={() => setHoveredId(null)}
                       style={{
-                        display: 'flex',
+                        display: 'grid',
+                        gridTemplateColumns: listGridColumns,
                         alignItems: 'center',
-                        gap: '14px',
+                        gap: isCompactList ? '10px' : '12px',
                         padding: listRowPadding,
-                        backgroundColor: isActiveArtist
-                          ? withAlpha(
-                              mixHex(surfaceBase, theme.colors.primary, theme.isDark ? 0.18 : 0.14),
-                              theme.isDark ? 0.72 : 0.85
-                            )
-                          : isHovered
-                          ? hoverBg
-                          : theme.colors.surface,
-                        backdropFilter: `blur(${glassBlur}px) saturate(170%)`,
-                        WebkitBackdropFilter: `blur(${glassBlur}px) saturate(170%)`,
-                        border: `1px solid ${
-                          isActiveArtist
-                            ? theme.colors.primary
-                            : isHovered
-                            ? theme.colors.borderLight || withAlpha(theme.colors.primary, 0.35)
-                            : theme.colors.border
-                        }`,
-                        borderRadius: theme.radius.lg || '16px',
+                        backgroundColor: rowBg,
+                        borderBottom: hasNextDivider
+                          ? `1px solid ${withAlpha(
+                              theme.colors.border,
+                              theme.isDark ? 0.55 : 0.72
+                            )}`
+                          : 'none',
+                        boxShadow: isActiveArtist
+                          ? `inset ${isRTL ? '-3px' : '3px'} 0 0 ${theme.colors.primary}`
+                          : 'none',
                         cursor: 'pointer',
                         position: 'relative',
-                        overflow: 'hidden',
-                        transition:
-                          'background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease',
-                        boxShadow: isActiveArtist
-                          ? `0 6px 18px ${withAlpha(theme.colors.primary, 0.22)}`
-                          : 'none',
+                        transition: 'background-color 0.16s ease, box-shadow 0.16s ease',
                       }}
                     >
-                      {glassCardCovers && artist.cover && (
+                      {!isCompactList && (
                         <div
-                          aria-hidden="true"
                           style={{
-                            position: 'absolute',
-                            inset: 0,
-                            borderRadius: theme.radius.lg || '16px',
-                            overflow: 'hidden',
-                            contain: 'strict',
-                            transform: 'translateZ(0)',
-                            pointerEvents: 'none',
-                            zIndex: 0,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            fontSize: '0.7813rem',
+                            fontWeight: isActiveArtist ? 700 : 500,
+                            fontVariantNumeric: 'tabular-nums',
+                            color: isActiveArtist
+                              ? theme.colors.primary
+                              : theme.colors.textSecondary,
                           }}
                         >
-                          <img
-                            src={artist.cover}
-                            alt=""
-                            style={{
-                              position: 'absolute',
-                              inset: '-30px',
-                              width: 'calc(100% + 60px)',
-                              height: 'calc(100% + 60px)',
-                              objectFit: 'cover',
-                              filter: 'blur(26px) saturate(160%)',
-                              opacity: theme.isDark ? 0.26 : 0.16,
-                            }}
-                          />
-                          <div
-                            style={{
-                              position: 'absolute',
-                              inset: 0,
-                              backgroundColor: withAlpha(
-                                surfaceBase,
-                                theme.isDark ? 0.52 : 0.65
-                              ),
-                            }}
-                          />
+                          {isActiveArtist ? (
+                            <MiniEqualizer
+                              active={isPlaying}
+                              color={theme.colors.primary}
+                              size="sm"
+                            />
+                          ) : (
+                            idx + 1
+                          )}
                         </div>
                       )}
 
                       <div
                         style={{
-                          position: 'relative',
-                          width: '52px',
-                          height: '52px',
-                          minWidth: '52px',
-                          minHeight: '52px',
-                          aspectRatio: '1 / 1',
-                          borderRadius: '50%',
-                          overflow: 'hidden',
-                          flexShrink: 0,
-                          border: `1.5px solid ${
-                            isActiveArtist ? theme.colors.primary : theme.colors.border
-                          }`,
-                          zIndex: 1,
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '12px',
+                          minWidth: 0,
                         }}
                       >
-                        <CoverImage
-                          src={artist.cover}
-                          alt={artist.name}
-                          iconSize={20}
+                        <div
                           style={{
-                            width: '100%',
-                            height: '100%',
+                            position: 'relative',
+                            width: '42px',
+                            height: '42px',
+                            minWidth: '42px',
+                            minHeight: '42px',
+                            aspectRatio: '1 / 1',
                             borderRadius: '50%',
-                            objectFit: 'cover',
-                            display: 'block',
+                            overflow: 'hidden',
+                            flexShrink: 0,
+                            border: `${isActiveArtist ? '2px' : '1px'} solid ${
+                              isActiveArtist ? theme.colors.primary : theme.colors.border
+                            }`,
+                            boxShadow: isActiveArtist
+                              ? `0 4px 12px ${withAlpha(theme.colors.primary, 0.28)}`
+                              : '0 2px 8px rgba(0, 0, 0, 0.12)',
                           }}
-                        />
-                        {isActiveArtist && (
-                          <div
+                        >
+                          <CoverImage
+                            src={artist.cover}
+                            alt={artist.name}
+                            iconSize={18}
                             style={{
-                              position: 'absolute',
-                              inset: 0,
+                              width: '100%',
+                              height: '100%',
                               borderRadius: '50%',
-                              backgroundColor: 'rgba(0, 0, 0, 0.46)',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              pointerEvents: 'none',
+                              objectFit: 'cover',
+                              display: 'block',
+                            }}
+                          />
+                          {isCompactList && isActiveArtist && (
+                            <div
+                              style={{
+                                position: 'absolute',
+                                inset: 0,
+                                borderRadius: '50%',
+                                backgroundColor: 'rgba(0, 0, 0, 0.46)',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                pointerEvents: 'none',
+                              }}
+                            >
+                              <MiniEqualizer active={isPlaying} color="#ffffff" size="sm" />
+                            </div>
+                          )}
+                        </div>
+
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div
+                            title={artist.name}
+                            style={{
+                              fontSize: '0.9063rem',
+                              fontWeight: 700,
+                              color: isActiveArtist
+                                ? theme.colors.primary
+                                : theme.colors.textPrimary,
+                              ...getBidiTruncateStyle(artist.name, isRTL),
                             }}
                           >
-                            <MiniEqualizer active={isPlaying} color="#ffffff" size="sm" />
+                            {artist.name}
                           </div>
-                        )}
-                      </div>
-
-                      <div style={{ flex: 1, minWidth: 0, position: 'relative', zIndex: 1 }}>
-                        <div
-                          title={artist.name}
-                          style={{
-                            fontSize: '0.9375rem',
-                            fontWeight: 700,
-                            color: isActiveArtist ? theme.colors.primary : theme.colors.textPrimary,
-                            ...getBidiTruncateStyle(artist.name, isRTL),
-                          }}
-                        >
-                          {artist.name}
-                        </div>
-                        <div
-                          style={{
-                            fontSize: '0.7813rem',
-                            color: theme.colors.textSecondary,
-                            marginTop: '3px',
-                            fontVariantNumeric: 'tabular-nums',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '5px',
-                            flexWrap: 'wrap',
-                          }}
-                        >
-                          <span>
-                            {artist.songs.length} {t.tracksCount || 'آهنگ'}
-                          </span>
-                          {artist.albumsCount > 0 && (
-                            <>
-                              <span aria-hidden="true">·</span>
+                          {isCompactList && (
+                            <div
+                              style={{
+                                fontSize: '0.75rem',
+                                color: theme.colors.textSecondary,
+                                marginTop: '2px',
+                                fontVariantNumeric: 'tabular-nums',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '5px',
+                                flexWrap: 'wrap',
+                              }}
+                            >
                               <span>
-                                {artist.albumsCount} {t.albumsCountLabel || 'آلبوم'}
+                                {artist.songs.length} {t.tracksCount || 'آهنگ'}
                               </span>
-                            </>
+                              {artist.albumsCount > 0 && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span>
+                                    {artist.albumsCount} {t.albumsCountLabel || 'آلبوم'}
+                                  </span>
+                                </>
+                              )}
+                              {totalDur && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span>{totalDur}</span>
+                                </>
+                              )}
+                            </div>
                           )}
                         </div>
                       </div>
 
-                      {totalDur && (
-                        <span
-                          style={{
-                            position: 'relative',
-                            zIndex: 1,
-                            fontSize: '0.75rem',
-                            color: theme.colors.textSecondary,
-                            fontVariantNumeric: 'tabular-nums',
-                            flexShrink: 0,
-                          }}
-                        >
-                          {totalDur}
-                        </span>
+                      {!isCompactList && (
+                        <>
+                          <span
+                            style={{
+                              textAlign: 'center',
+                              fontSize: '0.8125rem',
+                              color: theme.colors.textSecondary,
+                              fontVariantNumeric: 'tabular-nums',
+                            }}
+                          >
+                            {artist.albumsCount > 0 ? artist.albumsCount : '—'}
+                          </span>
+                          <span
+                            style={{
+                              textAlign: 'center',
+                              fontSize: '0.8125rem',
+                              color: theme.colors.textSecondary,
+                              fontVariantNumeric: 'tabular-nums',
+                            }}
+                          >
+                            {artist.songs.length}
+                          </span>
+                          <span
+                            style={{
+                              textAlign: 'end',
+                              fontSize: '0.7813rem',
+                              color: theme.colors.textSecondary,
+                              fontVariantNumeric: 'tabular-nums',
+                            }}
+                          >
+                            {totalDur || '—'}
+                          </span>
+                        </>
                       )}
 
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (artist.songs.length > 0) {
-                            onPlaySongFromList(artist.songs[0], artist.songs);
-                          }
-                        }}
-                        aria-label={`${t.playAll || 'پخش همه'} — ${artist.name}`}
-                        title={t.playAll || 'پخش همه'}
+                      <div
                         style={{
-                          position: 'relative',
-                          zIndex: 1,
-                          width: '36px',
-                          height: '36px',
-                          borderRadius: '50%',
-                          border:
-                            isHovered || isActiveArtist
-                              ? 'none'
-                              : `1px solid ${withAlpha(theme.colors.primary, 0.28)}`,
-                          backgroundColor:
-                            isHovered || isActiveArtist
-                              ? theme.colors.primary
-                              : withAlpha(theme.colors.primary, theme.isDark ? 0.14 : 0.1),
-                          color:
-                            isHovered || isActiveArtist
-                              ? theme.colors.onPrimary || '#ffffff'
-                              : theme.colors.primary,
                           display: 'flex',
                           alignItems: 'center',
-                          justifyContent: 'center',
-                          cursor: 'pointer',
+                          justifyContent: 'flex-end',
+                          gap: '6px',
                           flexShrink: 0,
-                          transition:
-                            'background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease',
                         }}
                       >
-                        <Play size={15} fill="currentColor" />
-                      </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (artist.songs.length > 0) {
+                              onPlaySongFromList(artist.songs[0], artist.songs);
+                            }
+                          }}
+                          aria-label={`${t.playAll || 'پخش همه'} — ${artist.name}`}
+                          title={t.playAll || 'پخش همه'}
+                          style={{
+                            width: '32px',
+                            height: '32px',
+                            borderRadius: '50%',
+                            border:
+                              isHovered || isActiveArtist
+                                ? '1px solid transparent'
+                                : `1px solid ${withAlpha(theme.colors.primary, 0.24)}`,
+                            backgroundColor:
+                              isHovered || isActiveArtist
+                                ? theme.colors.primary
+                                : withAlpha(theme.colors.primary, theme.isDark ? 0.14 : 0.09),
+                            color:
+                              isHovered || isActiveArtist
+                                ? theme.colors.onPrimary || '#ffffff'
+                                : theme.colors.primary,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            padding: 0,
+                            lineHeight: 0,
+                            boxSizing: 'border-box',
+                            cursor: 'pointer',
+                            flexShrink: 0,
+                            transition:
+                              'background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease',
+                          }}
+                        >
+                          <Play
+                            size={13}
+                            fill="currentColor"
+                            style={{ marginLeft: '1.5px', display: 'block' }}
+                          />
+                        </button>
 
-                      <button
-                        ref={(el) => {
-                          menuTriggerRefs.current[artist.name] = el;
-                        }}
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (isMenuOpen) setCtxMenu(null);
-                          else openArtistMenu(artist, e.currentTarget.getBoundingClientRect());
-                        }}
-                        aria-label={t.moreActions || 'Actions'}
-                        title={t.moreActions || 'Actions'}
-                        style={{
-                          position: 'relative',
-                          zIndex: 1,
-                          width: '32px',
-                          height: '32px',
-                          borderRadius: '50%',
-                          border: 'none',
-                          backgroundColor: isMenuOpen
-                            ? withAlpha(theme.colors.primary, 0.16)
-                            : 'transparent',
-                          color: isMenuOpen ? theme.colors.primary : theme.colors.textSecondary,
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          cursor: 'pointer',
-                          flexShrink: 0,
-                          transition: 'background-color 0.16s ease, color 0.16s ease',
-                        }}
-                      >
-                        <MoreHorizontal size={17} />
-                      </button>
+                        <button
+                          ref={(el) => {
+                            menuTriggerRefs.current[artist.name] = el;
+                          }}
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (isMenuOpen) setCtxMenu(null);
+                            else openArtistMenu(artist, e.currentTarget.getBoundingClientRect());
+                          }}
+                          aria-label={t.moreActions || 'Actions'}
+                          title={t.moreActions || 'Actions'}
+                          style={{
+                            width: '30px',
+                            height: '30px',
+                            borderRadius: '50%',
+                            border: 'none',
+                            backgroundColor: isMenuOpen
+                              ? withAlpha(theme.colors.primary, 0.16)
+                              : 'transparent',
+                            color: isMenuOpen ? theme.colors.primary : theme.colors.textSecondary,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            padding: 0,
+                            lineHeight: 0,
+                            cursor: 'pointer',
+                            flexShrink: 0,
+                            transition: 'background-color 0.16s ease, color 0.16s ease',
+                          }}
+                        >
+                          <MoreHorizontal size={16} />
+                        </button>
+                      </div>
                     </div>
                   );
                 })}

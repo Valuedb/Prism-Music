@@ -220,6 +220,9 @@ export const SongInfoModal: React.FC<SongInfoModalProps> = ({
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
+                  padding: 0,
+                  lineHeight: 0,
+                  boxSizing: 'border-box',
                   cursor: 'pointer',
                   transition: 'opacity 0.15s ease',
                 }}
@@ -399,6 +402,8 @@ export const SongInfoModal: React.FC<SongInfoModalProps> = ({
                                 display: 'flex',
                                 alignItems: 'center',
                                 justifyContent: 'center',
+                                padding: 0,
+                                lineHeight: 0,
                                 cursor: 'pointer',
                               }}
                             >
@@ -420,6 +425,8 @@ export const SongInfoModal: React.FC<SongInfoModalProps> = ({
                               display: 'flex',
                               alignItems: 'center',
                               justifyContent: 'center',
+                              padding: 0,
+                              lineHeight: 0,
                               cursor: 'pointer',
                             }}
                           >

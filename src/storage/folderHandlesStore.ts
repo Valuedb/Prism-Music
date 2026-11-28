@@ -4,14 +4,22 @@ export interface BrowserDirectoryHandleLike {
   kind: 'directory';
   name: string;
   entries?: () => AsyncIterable<[string, BrowserHandleEntry]>;
+  getDirectoryHandle?: (name: string) => Promise<BrowserDirectoryHandleLike>;
+  getFileHandle?: (name: string) => Promise<BrowserFileHandleLike>;
   queryPermission?: (descriptor?: { mode?: 'read' | 'readwrite' }) => Promise<PermissionState>;
   requestPermission?: (descriptor?: { mode?: 'read' | 'readwrite' }) => Promise<PermissionState>;
+}
+
+interface BrowserWritableStreamLike {
+  write: (data: Uint8Array | Blob) => Promise<void>;
+  close: () => Promise<void>;
 }
 
 interface BrowserFileHandleLike {
   kind: 'file';
   name: string;
   getFile: () => Promise<File>;
+  createWritable?: () => Promise<BrowserWritableStreamLike>;
 }
 
 type BrowserHandleEntry = BrowserDirectoryHandleLike | BrowserFileHandleLike;
@@ -83,7 +91,15 @@ export const pickBrowserDirectoryHandle = async (): Promise<
   }
 
   try {
-    const handle = await picker({ mode: 'read' });
+    let handle: BrowserDirectoryHandleLike;
+    try {
+      handle = await picker({ mode: 'readwrite' });
+    } catch (err) {
+      if (err instanceof DOMException && (err.name === 'AbortError' || err.name === 'SecurityError')) {
+        throw err;
+      }
+      handle = await picker({ mode: 'read' });
+    }
     return { status: 'picked', handle };
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
@@ -91,6 +107,19 @@ export const pickBrowserDirectoryHandle = async (): Promise<
     }
     // Cross-origin preview frames block showDirectoryPicker with SecurityError — fall back gracefully
     return { status: 'unsupported' };
+  }
+};
+
+export const queryDirectoryHandlePermission = async (
+  handle: BrowserDirectoryHandleLike
+): Promise<'granted' | 'prompt' | 'denied'> => {
+  try {
+    if (typeof handle.queryPermission === 'function') {
+      return await handle.queryPermission({ mode: 'read' });
+    }
+    return 'granted';
+  } catch {
+    return 'denied';
   }
 };
 
@@ -104,6 +133,24 @@ export const ensureDirectoryHandlePermission = async (
     }
     if (typeof handle.requestPermission === 'function') {
       const requested = await handle.requestPermission({ mode: 'read' });
+      return requested === 'granted';
+    }
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+export const ensureDirectoryHandleWritePermission = async (
+  handle: BrowserDirectoryHandleLike
+): Promise<boolean> => {
+  try {
+    if (typeof handle.queryPermission === 'function') {
+      const state = await handle.queryPermission({ mode: 'readwrite' });
+      if (state === 'granted') return true;
+    }
+    if (typeof handle.requestPermission === 'function') {
+      const requested = await handle.requestPermission({ mode: 'readwrite' });
       return requested === 'granted';
     }
     return true;
@@ -212,3 +259,45 @@ export const collectAudioFilesFromDirectoryHandle = async (
   await walk(rootHandle, rootName);
   return results;
 };
+
+export const resolveBrowserHandleRelativeSegments = (
+  rootName: string,
+  locationId: string,
+  sourcePath: string
+): string[] => {
+  const cleanRootId = locationId.replace(/\/+$/, '');
+  const prefix = `${cleanRootId}/`;
+  const trimmed = sourcePath.startsWith(prefix) ? sourcePath.slice(prefix.length) : sourcePath;
+  const parts = trimmed.split('/').filter(Boolean);
+  if (parts.length > 1 && parts[0] === rootName) {
+    return parts.slice(1);
+  }
+  return parts;
+};
+
+export const resolveFileHandleFromLinkedDirectory = async (
+  folderId: string,
+  sourcePath: string
+): Promise<BrowserFileHandleLike | null> => {
+  const rootHandle = await getDirectoryHandle(folderId);
+  if (!rootHandle) return null;
+
+  const granted = await ensureDirectoryHandleWritePermission(rootHandle);
+  if (!granted) {
+    throw new Error('Write permission denied for linked folder');
+  }
+
+  const segments = resolveBrowserHandleRelativeSegments(rootHandle.name, folderId, sourcePath);
+  if (segments.length === 0) return null;
+
+  let currentDir: BrowserDirectoryHandleLike = rootHandle;
+  for (let i = 0; i < segments.length - 1; i++) {
+    if (typeof currentDir.getDirectoryHandle !== 'function') return null;
+    currentDir = await currentDir.getDirectoryHandle(segments[i]);
+  }
+
+  const fileName = segments[segments.length - 1];
+  if (typeof currentDir.getFileHandle !== 'function') return null;
+  return currentDir.getFileHandle(fileName);
+};
+
