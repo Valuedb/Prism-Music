@@ -213,6 +213,7 @@ export const syncDesktopFolderResult = async (
   streamOptions?: {
     onProgress?: (info: { processed: number; total: number; currentFile: string }) => void;
     onBatch?: (batch: Song[]) => void;
+    ignoredPaths?: ReadonlySet<string>;
   }
 ): Promise<{
   newSongs: Song[];
@@ -223,7 +224,12 @@ export const syncDesktopFolderResult = async (
   matchedCount: number;
   linkedFolder: LinkedFolder;
 }> => {
-  const delta = computeFolderSyncDelta(scan, existingSongs, scan.folderPath);
+  const delta = computeFolderSyncDelta(
+    scan,
+    existingSongs,
+    scan.folderPath,
+    streamOptions?.ignoredPaths
+  );
   const newSongs =
     delta.newEntries.length > 0
       ? await extractDiskSongsBatched(delta.newEntries, {

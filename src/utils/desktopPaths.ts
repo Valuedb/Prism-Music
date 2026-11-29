@@ -55,7 +55,8 @@ export interface FolderSyncDelta {
 export const computeFolderSyncDelta = (
   scan: DesktopFolderScanResult,
   existingSongs: readonly Song[],
-  linkedFolderPath?: string
+  linkedFolderPath?: string,
+  ignoredPaths?: ReadonlySet<string>
 ): FolderSyncDelta => {
   const rootKey = normalizeDiskPath(linkedFolderPath || scan.folderPath);
   const restoredUpdates = new Map<
@@ -112,6 +113,9 @@ export const computeFolderSyncDelta = (
     }
   }
 
-  const newEntries = scan.files.filter((f) => !existingByPath.has(normalizeDiskPath(f.path)));
+  const newEntries = scan.files.filter((f) => {
+    const pathKey = normalizeDiskPath(f.path);
+    return !existingByPath.has(pathKey) && !ignoredPaths?.has(pathKey);
+  });
   return { newEntries, restoredUpdates, removedIds, missingIds };
 };

@@ -316,9 +316,13 @@ class AudioEffectsManager {
   }
 
   /** فعال‌سازی مجدد کانتکست صوتی در صورت معلق شدن توسط مرورگر */
-  public resumeContext() {
+  public async resumeContext(): Promise<void> {
     if (this.audioCtx && this.audioCtx.state === 'suspended') {
-      this.audioCtx.resume().catch(() => {});
+      try {
+        await this.audioCtx.resume();
+      } catch {
+        // ignore autoplay suspension until next user gesture
+      }
     }
   }
 

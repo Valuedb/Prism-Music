@@ -20,6 +20,12 @@ import { STORAGE_KEYS } from '../storage/keys';
 import { readJSON, writeJSON } from '../storage/safeStorage';
 import { getAudioBlob } from '../storage/mediaStore';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
+import {
+  DesktopAudioSourceCache,
+  applyAudioCorsPolicy,
+  shouldResolveDesktopBlobSource,
+} from '../utils/desktopAudioSource';
+import { syncDesktopWindowTitle } from '../utils/tauriBridge';
 
 /**
  * رنگ‌ها و متریال نوار پلیر Prism Music هماهنگ با پالت و تم روشن/تاریک:
@@ -277,9 +283,42 @@ export const PlayerBar = ({
   const crossfadeCleanupTimerRef = useRef<number | null>(null);
   const preloadedRef = useRef<{ songId: string; url: string } | null>(null);
   const skipNextLoadRef = useRef<string | null>(null);
+  const loadSeqRef = useRef(0);
+  const preloadingSongIdRef = useRef<string | null>(null);
+  const desktopSourceCacheRef = useRef<DesktopAudioSourceCache | null>(null);
   const songUrl = currentSong?.fileUrl ?? null;
 
+  const getDesktopSourceCache = useCallback((): DesktopAudioSourceCache => {
+    if (!desktopSourceCacheRef.current) {
+      desktopSourceCacheRef.current = new DesktopAudioSourceCache({ maxEntries: 4 });
+    }
+    return desktopSourceCacheRef.current;
+  }, []);
+
+  const getProtectedAudioUrls = useCallback((): Set<string> => {
+    const protectedSet = new Set<string>();
+    const aSrc = audioRefA.current?.getAttribute('src') || audioRefA.current?.src;
+    const bSrc = audioRefB.current?.getAttribute('src') || audioRefB.current?.src;
+    if (aSrc) protectedSet.add(aSrc);
+    if (bSrc) protectedSet.add(bSrc);
+    return protectedSet;
+  }, []);
+
+  const resolveSongPlaybackUrl = useCallback(
+    async (song: Song, forceRefresh = false): Promise<string> => {
+      const readBytes = typeof window !== 'undefined' ? window.desktopRuntime?.readFileBytes : undefined;
+      if (!shouldResolveDesktopBlobSource(song, typeof readBytes === 'function')) {
+        return song.fileUrl;
+      }
+      return getDesktopSourceCache().resolvePlayableUrl(song, readBytes, getProtectedAudioUrls(), {
+        forceRefresh,
+      });
+    },
+    [getDesktopSourceCache, getProtectedAudioUrls]
+  );
+
   // رفرنس‌های پایدار برای جلوگیری از closure کهنه در MediaSession و کلیدهای میانبر
+  const currentSongRef = useRef<Song | null>(currentSong);
   const playNextRef = useRef(playNext);
   const playPrevRef = useRef(playPrev);
   const peekNextRef = useRef(peekNext);
@@ -288,6 +327,7 @@ export const PlayerBar = ({
   const songDurationRef = useRef<number>(currentSong?.duration || 0);
 
   useEffect(() => {
+    currentSongRef.current = currentSong;
     playNextRef.current = playNext;
     playPrevRef.current = playPrev;
     peekNextRef.current = peekNext;
@@ -331,25 +371,35 @@ export const PlayerBar = ({
     }
   }, [volume, effectiveVolume, soundSettings.playbackSpeed, soundSettings.preservePitch]);
 
-  // اتصال هر دو دک صوتی به موتور اکولایزر و افکت‌ها
+  // اتصال هر دو دک صوتی به موتور اکولایزر و افکت‌ها + فعال‌سازی AudioContext با اولین تعامل کاربر
   useEffect(() => {
     if (audioRefA.current) audioEffects.attach(audioRefA.current);
     if (audioRefB.current) audioEffects.attach(audioRefB.current);
+    const cache = getDesktopSourceCache();
+
+    const unlockAudioCtx = () => {
+      void audioEffects.resumeContext();
+    };
+    window.addEventListener('pointerdown', unlockAudioCtx, { capture: true, passive: true });
+    window.addEventListener('keydown', unlockAudioCtx, { capture: true, passive: true });
+
     return () => {
+      window.removeEventListener('pointerdown', unlockAudioCtx, { capture: true });
+      window.removeEventListener('keydown', unlockAudioCtx, { capture: true });
       if (pauseFadeTimerRef.current) window.clearTimeout(pauseFadeTimerRef.current);
       if (crossfadeCleanupTimerRef.current) window.clearTimeout(crossfadeCleanupTimerRef.current);
+      cache?.revokeAll();
     };
-  }, []);
+  }, [getDesktopSourceCache]);
 
   // نمایش نام آهنگ در نوار عنوان پنجره و تسک‌بار ویندوز هنگام پخش
   useEffect(() => {
-    if (typeof document === 'undefined') return;
     if (currentSong && isPlaying) {
-      document.title = `▶ ${currentSong.name} - ${currentSong.artist} | Prism Music`;
+      syncDesktopWindowTitle(`▶ ${currentSong.name} - ${currentSong.artist} | Prism Music`);
     } else if (currentSong) {
-      document.title = `${currentSong.name} - ${currentSong.artist} | Prism Music`;
+      syncDesktopWindowTitle(`${currentSong.name} - ${currentSong.artist} | Prism Music`);
     } else {
-      document.title = 'Prism Music';
+      syncDesktopWindowTitle('Prism Music');
     }
   }, [currentSong, isPlaying]);
 
@@ -422,7 +472,12 @@ export const PlayerBar = ({
       soundSettings.preservePitch
     );
 
-    if (!songUrl) {
+    let cancelled = false;
+    let cleanupLoadedMeta: (() => void) | null = null;
+    const myLoadSeq = ++loadSeqRef.current;
+    const songSnapshot = currentSongRef.current;
+
+    if (!songUrl || !songSnapshot) {
       setCurrentTime(0);
       setDuration(0);
       handlePlayState(false);
@@ -443,41 +498,70 @@ export const PlayerBar = ({
     }
 
     setDuration(songDurationRef.current || 0);
-    audio.src = songUrl;
-
-    if (playToken === 0) {
-      audioEffects.setDeckGain(audio, 1, 0);
-      const resumeAt = pendingResumeTimeRef.current ?? 0;
-      setCurrentTime(resumeAt);
-      const applyResumeTime = () => {
-        if (pendingResumeTimeRef.current !== null && Number.isFinite(audio.duration)) {
-          const clamped = Math.min(pendingResumeTimeRef.current, audio.duration || pendingResumeTimeRef.current);
-          audio.currentTime = clamped;
-          setCurrentTime(clamped);
-          pendingResumeTimeRef.current = null;
-        }
-      };
-      audio.addEventListener('loadedmetadata', applyResumeTime, { once: true });
-      return () => audio.removeEventListener('loadedmetadata', applyResumeTime);
+    if (playToken > 0) {
+      void audioEffects.resumeContext();
     }
 
-    setCurrentTime(0);
-    pendingResumeTimeRef.current = null;
-    suppressNextPauseSyncRef.current = false;
-    audioEffects.resumeContext();
-    audioEffects.setDeckGain(audio, 0.001, 0);
-    audio
-      .play()
-      .then(() => {
-        audioEffects.setDeckGain(audio, 1, soundSettings.fadeOnPlayPause ? 0.2 : 0.022);
-        handlePlayState(true);
-      })
-      .catch((err: unknown) => {
+    const startWithUrl = (resolvedUrl: string) => {
+      if (cancelled || loadSeqRef.current !== myLoadSeq) return;
+      applyAudioCorsPolicy(audio, resolvedUrl);
+      audio.src = resolvedUrl;
+
+      if (playToken === 0) {
         audioEffects.setDeckGain(audio, 1, 0);
-        if (err instanceof DOMException && err.name === 'AbortError') return;
-        handlePlayState(false);
-        console.error(err);
-      });
+        const resumeAt = pendingResumeTimeRef.current ?? 0;
+        setCurrentTime(resumeAt);
+        const applyResumeTime = () => {
+          if (pendingResumeTimeRef.current !== null && Number.isFinite(audio.duration)) {
+            const clamped = Math.min(pendingResumeTimeRef.current, audio.duration || pendingResumeTimeRef.current);
+            audio.currentTime = clamped;
+            setCurrentTime(clamped);
+            pendingResumeTimeRef.current = null;
+          }
+        };
+        audio.addEventListener('loadedmetadata', applyResumeTime, { once: true });
+        cleanupLoadedMeta = () => audio.removeEventListener('loadedmetadata', applyResumeTime);
+        return;
+      }
+
+      setCurrentTime(0);
+      pendingResumeTimeRef.current = null;
+      suppressNextPauseSyncRef.current = false;
+      void audioEffects.resumeContext();
+      audioEffects.setDeckGain(audio, 0.001, 0);
+      audio
+        .play()
+        .then(() => {
+          if (cancelled || loadSeqRef.current !== myLoadSeq) return;
+          audioEffects.setDeckGain(audio, 1, soundSettings.fadeOnPlayPause ? 0.2 : 0.022);
+          handlePlayState(true);
+        })
+        .catch((err: unknown) => {
+          audioEffects.setDeckGain(audio, 1, 0);
+          if (err instanceof DOMException && err.name === 'AbortError') return;
+          handlePlayState(false);
+          console.error(err);
+        });
+    };
+
+    const cachedUrl = getDesktopSourceCache().getCached(songSnapshot);
+    if (cachedUrl) {
+      startWithUrl(cachedUrl);
+    } else if (
+      shouldResolveDesktopBlobSource(
+        songSnapshot,
+        typeof window !== 'undefined' && typeof window.desktopRuntime?.readFileBytes === 'function'
+      )
+    ) {
+      void resolveSongPlaybackUrl(songSnapshot).then(startWithUrl);
+    } else {
+      startWithUrl(songUrl);
+    }
+
+    return () => {
+      cancelled = true;
+      cleanupLoadedMeta?.();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [songUrl, playToken, handlePlayState]);
 
@@ -554,6 +638,39 @@ export const PlayerBar = ({
       if (
         crossfadeSec > 0 &&
         totalDur > crossfadeSec * 2 + 2 &&
+        remaining <= crossfadeSec + 3.5 &&
+        remaining > crossfadeSec &&
+        !crossfadingToIdRef.current
+      ) {
+        const nextSong = peekNextRef.current?.() ?? null;
+        const standby = getStandbyAudio();
+        if (
+          nextSong &&
+          standby &&
+          preloadedRef.current?.songId !== nextSong.id &&
+          preloadingSongIdRef.current !== nextSong.id
+        ) {
+          preloadingSongIdRef.current = nextSong.id;
+          void resolveSongPlaybackUrl(nextSong)
+            .then((resolvedNextUrl) => {
+              if (preloadingSongIdRef.current !== nextSong.id) return;
+              preloadingSongIdRef.current = null;
+              if (crossfadingToIdRef.current) return;
+              preloadedRef.current = { songId: nextSong.id, url: resolvedNextUrl };
+              applyAudioCorsPolicy(standby, resolvedNextUrl);
+              standby.src = resolvedNextUrl;
+              standby.preload = 'auto';
+              standby.load();
+            })
+            .catch(() => {
+              if (preloadingSongIdRef.current === nextSong.id) {
+                preloadingSongIdRef.current = null;
+              }
+            });
+        }
+      } else if (
+        crossfadeSec > 0 &&
+        totalDur > crossfadeSec * 2 + 2 &&
         remaining <= crossfadeSec &&
         remaining > 0.25 &&
         !crossfadingToIdRef.current
@@ -572,7 +689,9 @@ export const PlayerBar = ({
             soundSettings.preservePitch
           );
           if (preloadedRef.current?.songId !== nextSong.id) {
-            standby.src = nextSong.fileUrl;
+            const nextUrl = getDesktopSourceCache().getCached(nextSong) || nextSong.fileUrl;
+            applyAudioCorsPolicy(standby, nextUrl);
+            standby.src = nextUrl;
             standby.currentTime = 0;
           }
           audioEffects.setDeckGain(standby, 0.001, 0);
@@ -610,11 +729,28 @@ export const PlayerBar = ({
       ) {
         const nextSong = peekNextRef.current?.() ?? null;
         const standby = getStandbyAudio();
-        if (nextSong && standby && preloadedRef.current?.songId !== nextSong.id) {
-          preloadedRef.current = { songId: nextSong.id, url: nextSong.fileUrl };
-          standby.src = nextSong.fileUrl;
-          standby.preload = 'auto';
-          standby.load();
+        if (
+          nextSong &&
+          standby &&
+          preloadedRef.current?.songId !== nextSong.id &&
+          preloadingSongIdRef.current !== nextSong.id
+        ) {
+          preloadingSongIdRef.current = nextSong.id;
+          void resolveSongPlaybackUrl(nextSong)
+            .then((resolvedNextUrl) => {
+              if (preloadingSongIdRef.current !== nextSong.id) return;
+              preloadingSongIdRef.current = null;
+              preloadedRef.current = { songId: nextSong.id, url: resolvedNextUrl };
+              applyAudioCorsPolicy(standby, resolvedNextUrl);
+              standby.src = resolvedNextUrl;
+              standby.preload = 'auto';
+              standby.load();
+            })
+            .catch(() => {
+              if (preloadingSongIdRef.current === nextSong.id) {
+                preloadingSongIdRef.current = null;
+              }
+            });
         }
       }
     }
@@ -956,11 +1092,27 @@ export const PlayerBar = ({
     }
   };
 
-  // بازیابی خودکار از IndexedDB برای ترک‌های کپی‌شده، یا علامت‌گذاری فایل مفقود برای ترک‌های متصل به هارد
+  // بازیابی خودکار از دیسک/IndexedDB، یا علامت‌گذاری فایل مفقود در صورت حذف واقعی روی هارد
   const handleAudioError = async (deck: 'A' | 'B') => {
     if (deck !== activeDeckRef.current) return;
     const audio = getActiveAudio();
     if (currentSong && currentSong.sourcePath) {
+      if (
+        audio &&
+        retriedRecoveryRef.current !== currentSong.id &&
+        typeof window !== 'undefined' &&
+        typeof window.desktopRuntime?.readFileBytes === 'function'
+      ) {
+        retriedRecoveryRef.current = currentSong.id;
+        const recoveredUrl = await resolveSongPlaybackUrl(currentSong, true);
+        if (recoveredUrl && recoveredUrl.startsWith('blob:')) {
+          applyAudioCorsPolicy(audio, recoveredUrl);
+          audio.src = recoveredUrl;
+          void audioEffects.resumeContext();
+          audio.play().then(() => handlePlayState(true)).catch(() => handlePlayState(false));
+          return;
+        }
+      }
       if (!currentSong.fileMissing) {
         onUpdateSong?.({ ...currentSong, fileMissing: true });
       }
@@ -973,6 +1125,7 @@ export const PlayerBar = ({
       if (blob) {
         const freshUrl = URL.createObjectURL(blob);
         onUpdateSong?.({ ...currentSong, fileUrl: freshUrl });
+        applyAudioCorsPolicy(audio, freshUrl);
         audio.src = freshUrl;
         audio.play().then(() => handlePlayState(true)).catch(() => handlePlayState(false));
         return;

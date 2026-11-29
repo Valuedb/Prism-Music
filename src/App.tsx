@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, lazy, Suspense, useRef } from 'react'
 import { motion, AnimatePresence, MotionConfig } from 'framer-motion';
 import { Upload, Sparkles } from 'lucide-react';
 import { PlayerBar } from './components/PlayerBar';
+import { DesktopTitleBar } from './components/DesktopTitleBar';
 import { TopBar } from './components/TopBar';
 import { SideBar } from './components/SideBar';
 import { TabLoadingView } from './components/TabLoadingView';
@@ -77,7 +78,6 @@ import { extractDominantHex } from './utils/artworkColor';
 import {
   applyDesktopWebViewHardening,
   initTauriDesktopBridge,
-  syncDesktopWindowTitle,
 } from './utils/tauriBridge';
 import {
   CONTENT_WHEEL_COMMIT_THRESHOLD,
@@ -218,14 +218,14 @@ function App() {
     isRTLStateRef.current = language === 'fa';
   }, [currentTabIndex, isSettingsOpen, language]);
 
-  const [songs, setSongs] = usePersistentState<Song[]>(STORAGE_KEYS.library, [], isSongList);
+  const [songs, setSongs, isSongsHydrated] = usePersistentState<Song[]>(STORAGE_KEYS.library, [], isSongList);
 
   useEffect(() => {
     if (songs.some(isLegacyDemoTrack)) {
       setSongs((prev) => prev.filter((song) => !isLegacyDemoTrack(song)));
     }
   }, [songs, setSongs]);
-  const [playlists, setPlaylists] = usePersistentState<Playlist[]>(STORAGE_KEYS.playlists, [], isPlaylistList);
+  const [playlists, setPlaylists, isPlaylistsHydrated] = usePersistentState<Playlist[]>(STORAGE_KEYS.playlists, [], isPlaylistList);
   const [customFolders, setCustomFolders] = usePersistentState<string[]>(
     STORAGE_KEYS.folders,
     [],
@@ -251,11 +251,17 @@ function App() {
     DEFAULT_PLAYBACK_PREFERENCES,
     isPlaybackPreferences
   );
-  const [linkedFolders, setLinkedFolders] = usePersistentState<LinkedFolder[]>(
+  const [linkedFolders, setLinkedFolders, isLinkedFoldersHydrated] = usePersistentState<LinkedFolder[]>(
     STORAGE_KEYS.linkedFolders,
     [],
     isLinkedFolderList
   );
+  const [skippedFolderPaths, setSkippedFolderPaths, isSkippedFolderPathsHydrated] =
+    usePersistentState<string[]>(
+      STORAGE_KEYS.skippedFolderPaths,
+      [],
+      (v): v is string[] => Array.isArray(v) && v.every((item) => typeof item === 'string')
+    );
   const [libraryScanProgress, setLibraryScanProgress] = useState<LibraryScanProgress | null>(null);
   const [folderSyncStatus, setFolderSyncStatus] = useState<
     Record<string, 'synced' | 'needs-permission' | 'missing'>
@@ -272,6 +278,7 @@ function App() {
   const playerRef = useRef(player);
   const playbackPrefsRef = useRef(playbackPrefs);
   const linkedFoldersRef = useRef(linkedFolders);
+  const skippedFolderPathsRef = useRef(skippedFolderPaths);
   const sessionRestoredRef = useRef(false);
   const rehydratedBlobIdsRef = useRef<Set<string>>(new Set());
 
@@ -290,6 +297,10 @@ function App() {
   useEffect(() => {
     linkedFoldersRef.current = linkedFolders;
   }, [linkedFolders]);
+
+  useEffect(() => {
+    skippedFolderPathsRef.current = skippedFolderPaths;
+  }, [skippedFolderPaths]);
 
   useEffect(() => {
     if (!autoSyncFeedback) return;
@@ -355,9 +366,15 @@ function App() {
         let streamedAddedCount = 0;
         let firstAddedSong: Song | undefined;
 
+        const newlySkippedPaths = new Set<string>();
+        const ignoredPaths = playbackPrefsRef.current.skipDuplicatesOnImport
+          ? new Set(skippedFolderPathsRef.current)
+          : undefined;
+
         let result: Awaited<ReturnType<typeof syncDesktopFolderResult>>;
         try {
           result = await syncDesktopFolderResult(scan, songsRef.current, locationName, {
+            ignoredPaths,
             onProgress: ({ processed, total, currentFile }) => {
               setLibraryScanProgress({
                 phase: 'analyzing',
@@ -371,9 +388,17 @@ function App() {
             },
             onBatch: (chunk) => {
               setSongs((prev) => {
-                const filteredChunk = playbackPrefsRef.current.skipDuplicatesOnImport
-                  ? partitionDuplicateSongs(chunk, prev).unique
-                  : chunk;
+                const partitioned = playbackPrefsRef.current.skipDuplicatesOnImport
+                  ? partitionDuplicateSongs(chunk, prev)
+                  : { unique: chunk, duplicates: [] as Song[] };
+                if (partitioned.duplicates.length > 0) {
+                  for (const dup of partitioned.duplicates) {
+                    if (dup.sourcePath) {
+                      newlySkippedPaths.add(normalizeDiskPath(dup.sourcePath));
+                    }
+                  }
+                }
+                const filteredChunk = partitioned.unique;
                 if (filteredChunk.length === 0) return prev;
                 streamedAddedCount += filteredChunk.length;
                 if (!firstAddedSong) firstAddedSong = filteredChunk[0];
@@ -474,21 +499,65 @@ function App() {
         const now = Date.now();
         const rootKey = normalizeDiskPath(scan.folderPath);
         const statusKey = linkedItem?.id || scan.folderPath;
-        setFolderSyncStatus((prev) => ({
-          ...prev,
-          [statusKey]: scan.missing ? 'missing' : 'synced',
-        }));
-        setLinkedFolders((prev) =>
-          prev.map((item) =>
-            normalizeDiskPath(item.path) === rootKey
-              ? {
-                  ...item,
-                  lastSyncedAt: now,
-                  fileCount: scan.missing ? item.fileCount : scan.files.length,
-                }
-              : item
-          )
+
+        if (newlySkippedPaths.size > 0 || (!scan.missing && skippedFolderPathsRef.current.length > 0)) {
+          const scannedKeys = scan.missing
+            ? null
+            : new Set(scan.files.map((f) => normalizeDiskPath(f.path)));
+          const existingLibraryKeys = new Set(
+            songsRef.current
+              .map((s) => (s.sourcePath ? normalizeDiskPath(s.sourcePath) : ''))
+              .filter(Boolean)
+          );
+          setSkippedFolderPaths((prevSkipped) => {
+            const nextSet = new Set<string>();
+            for (const p of prevSkipped) {
+              if (existingLibraryKeys.has(p)) continue;
+              const inCurrentFolder = p === rootKey || p.startsWith(`${rootKey}/`);
+              if (scannedKeys && inCurrentFolder && !scannedKeys.has(p)) continue;
+              nextSet.add(p);
+            }
+            for (const p of newlySkippedPaths) {
+              if (p && !existingLibraryKeys.has(p)) {
+                nextSet.add(p);
+              }
+            }
+            const nextArr = Array.from(nextSet);
+            if (
+              nextArr.length === prevSkipped.length &&
+              nextArr.every((item, idx) => item === prevSkipped[idx])
+            ) {
+              return prevSkipped;
+            }
+            skippedFolderPathsRef.current = nextArr;
+            return nextArr;
+          });
+        }
+
+        const expectedStatus = scan.missing ? 'missing' : 'synced';
+        setFolderSyncStatus((prev) =>
+          prev[statusKey] === expectedStatus ? prev : { ...prev, [statusKey]: expectedStatus }
         );
+        const nextFileCount = scan.missing ? linkedItem?.fileCount : scan.files.length;
+        const shouldPersistFolderState =
+          !linkedItem ||
+          streamedAddedCount > 0 ||
+          hasMetadataUpdates ||
+          linkedItem.fileCount !== nextFileCount ||
+          !linkedItem.lastSyncedAt;
+        if (shouldPersistFolderState) {
+          setLinkedFolders((prev) =>
+            prev.map((item) =>
+              normalizeDiskPath(item.path) === rootKey
+                ? {
+                    ...item,
+                    lastSyncedAt: now,
+                    fileCount: scan.missing ? item.fileCount : scan.files.length,
+                  }
+                : item
+            )
+          );
+        }
 
         if (
           options?.scheduleRetry !== false &&
@@ -521,7 +590,7 @@ function App() {
           firstAdded: firstAddedSong,
         };
       }),
-    [enqueueDesktopTask, player, setLinkedFolders, setPlaylists, setSongs]
+    [enqueueDesktopTask, player, setLinkedFolders, setPlaylists, setSkippedFolderPaths, setSongs]
   );
 
   useEffect(() => {
@@ -981,6 +1050,12 @@ function App() {
       setLinkedFolders((prev) =>
         prev.filter((item) => normalizeDiskPath(item.path) !== key && item.id !== folderPathOrId)
       );
+      setSkippedFolderPaths((prev) => {
+        const next = prev.filter((p) => p !== key && !p.startsWith(`${key}/`));
+        if (next.length === prev.length) return prev;
+        skippedFolderPathsRef.current = next;
+        return next;
+      });
       setFolderSyncStatus((prev) => {
         const next = { ...prev };
         delete next[folderPathOrId];
@@ -988,7 +1063,7 @@ function App() {
       });
       void deleteDirectoryHandle(folderPathOrId);
     },
-    [setLinkedFolders]
+    [setLinkedFolders, setSkippedFolderPaths]
   );
 
   const handleOpenExternalFiles = useCallback(
@@ -1045,14 +1120,20 @@ function App() {
     [enqueueDesktopTask, player, setSongs]
   );
 
-  // همگام‌سازی خودکار وضعیت پایش لحظه‌ای پوشه‌های متصل روی دیسک در پس‌زمینه
+  const handleOpenExternalFilesRef = useRef(handleOpenExternalFiles);
   useEffect(() => {
+    handleOpenExternalFilesRef.current = handleOpenExternalFiles;
+  }, [handleOpenExternalFiles]);
+
+  // همگام‌سازی خودکار وضعیت پایش لحظه‌ای پوشه‌های متصل روی دیسک در پس‌زمینه (فقط پس از بارگذاری کتابخانه)
+  useEffect(() => {
+    if (!isSongsHydrated || !isLinkedFoldersHydrated) return;
     if (!isDesktopRuntime() || !window.desktopRuntime?.watchFolders) return;
     const diskFolderPaths = linkedFolders
       .filter((f) => (!f.sourceType || f.sourceType === 'desktop') && !f.path.startsWith('browser-'))
       .map((f) => f.path);
     void window.desktopRuntime.watchFolders(diskFolderPaths);
-  }, [linkedFolders]);
+  }, [linkedFolders, isSongsHydrated, isLinkedFoldersHydrated]);
 
   // اعمال یکپارچه‌ی تمام تنظیمات صدا و اکولایزر روی موتور DSP خروجی صوتی
   useEffect(() => {
@@ -1116,18 +1197,7 @@ function App() {
         }
       }
 
-      const isLibraryWaitingIdb = (() => {
-        try {
-          return (
-            songs.length === 0 &&
-            localStorage.getItem(`${STORAGE_KEYS.library}.idbOnly`) === '1'
-          );
-        } catch {
-          return false;
-        }
-      })();
-
-      if (sessionRestoredRef.current || isLibraryWaitingIdb) return;
+      if (sessionRestoredRef.current || !isSongsHydrated || !isPlaylistsHydrated) return;
       sessionRestoredRef.current = true;
 
       if (workingList.length === 0) return;
@@ -1173,10 +1243,12 @@ function App() {
     return () => {
       cancelled = true;
     };
-  }, [songs, setSongs, setPlaylists]);
+  }, [songs, isSongsHydrated, isPlaylistsHydrated, setSongs, setPlaylists]);
 
-  // پایش زنده پوشه‌ها و همگام‌سازی فایل‌های دسکتاپ هنگام شروع برنامه
+  // پایش زنده پوشه‌ها و همگام‌سازی فایل‌های دسکتاپ فقط پس از بازیابی کامل کتابخانه از IndexedDB
   useEffect(() => {
+    if (!isSongsHydrated || !isLinkedFoldersHydrated || !isSkippedFolderPathsHydrated) return;
+
     let cancelled = false;
     const retryTimers = folderRetryTimersRef.current;
 
@@ -1224,7 +1296,7 @@ function App() {
       if (isDesktopRuntime() && api?.consumePendingOpenFiles) {
         const pendingFiles = await api.consumePendingOpenFiles();
         if (!cancelled && pendingFiles.length > 0) {
-          await handleOpenExternalFiles(pendingFiles);
+          await handleOpenExternalFilesRef.current(pendingFiles);
         }
       }
     };
@@ -1247,7 +1319,7 @@ function App() {
 
     const unsubOpenFiles = window.desktopRuntime?.onOpenFiles?.((files) => {
       if (!cancelled && files.length > 0) {
-        void handleOpenExternalFiles(files);
+        void handleOpenExternalFilesRef.current(files);
       }
     });
 
@@ -1281,16 +1353,21 @@ function App() {
       }
       retryTimers.clear();
     };
-    // فقط یک‌بار هنگام شروع برنامه اجرا شود
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [isSongsHydrated, isLinkedFoldersHydrated, isSkippedFolderPathsHydrated, setSongs]);
 
   // بررسی خودکار پوشه‌های متصل بلافاصله پس از ورود کاربر به تب پوشه‌بندی
   useEffect(() => {
+    if (!isSongsHydrated || !isLinkedFoldersHydrated || !isSkippedFolderPathsHydrated) return;
     if (!isSettingsOpen && currentTab === 'folders' && linkedFoldersRef.current.length > 0) {
       void handleSyncAllRef.current({ silent: true });
     }
-  }, [currentTab, isSettingsOpen]);
+  }, [
+    currentTab,
+    isSettingsOpen,
+    isSongsHydrated,
+    isLinkedFoldersHydrated,
+    isSkippedFolderPathsHydrated,
+  ]);
 
   const t = translations[language];
   const resolvedMode: 'light' | 'dark' =
@@ -1348,15 +1425,7 @@ function App() {
     displaySettings.reduceMotion,
   ]);
 
-  // همگام‌سازی عنوان پنجره دسکتاپ/ویندوز با آهنگ در حال پخش
-  useEffect(() => {
-    if (player.currentSong) {
-      const artistSuffix = player.currentSong.artist ? ` — ${player.currentSong.artist}` : '';
-      syncDesktopWindowTitle(`${player.currentSong.name}${artistSuffix} · Prism Music`);
-    } else {
-      syncDesktopWindowTitle('Prism Music');
-    }
-  }, [player.currentSong]);
+  // عنوان پنجره دسکتاپ/ویندوز در PlayerBar همراه با وضعیت پخش همگام‌سازی می‌شود
 
   // اسکرول و سوایپ افقی سفت و سخت روی محتوای اصلی برای جابه‌جایی بین تب‌ها بدون تداخل با اسکرول عمودی
   useEffect(() => {
@@ -2370,6 +2439,11 @@ function App() {
 
         return (
           <>
+            <DesktopTitleBar
+              theme={theme}
+              currentSong={player.currentSong}
+              isPlaying={isPlaying}
+            />
             <div
               dir={navLayout === 'sidebar' ? 'ltr' : language === 'fa' ? 'rtl' : 'ltr'}
               style={{

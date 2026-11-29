@@ -19,5 +19,6 @@ export const STORAGE_KEYS = {
   displaySettings: 'displaySettings',
   playbackPrefs: 'playbackPreferences',
   linkedFolders: 'linkedFolders',
+  skippedFolderPaths: 'skippedFolderPaths',
   sidebarCollapsed: 'appSidebarCollapsed',
 } as const;

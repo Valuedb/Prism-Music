@@ -38,6 +38,13 @@ interface TauriFsAPI {
 
 interface TauriWindowHandle {
   setTitle?: (title: string) => Promise<void>;
+  isDecorated?: () => Promise<boolean>;
+  isMaximized?: () => Promise<boolean>;
+  minimize?: () => Promise<void>;
+  toggleMaximize?: () => Promise<void>;
+  close?: () => Promise<void>;
+  startDragging?: () => Promise<void>;
+  onResized?: (handler: () => void) => Promise<() => void>;
 }
 
 interface TauriGlobal {
@@ -176,10 +183,148 @@ export const syncDesktopWindowTitle = (title: string): void => {
     const win = tauri?.window?.getCurrentWindow?.() ?? tauri?.window?.appWindow;
     if (win?.setTitle) {
       void Promise.resolve(win.setTitle(title)).catch(() => {});
+      return;
+    }
+    const invoke = getTauriInvoke();
+    if (invoke) {
+      void invoke('plugin:window|set_title', { label: 'main', value: title }).catch(() => {});
     }
   } catch {
     // ignore missing window title capability
   }
+};
+
+const getCurrentTauriWindowHandle = (): TauriWindowHandle | undefined => {
+  const tauri = getTauriGlobal();
+  return tauri?.window?.getCurrentWindow?.() ?? tauri?.window?.appWindow;
+};
+
+export const isDesktopWindowDecorated = async (): Promise<boolean> => {
+  if (!isTauriRuntime()) return true;
+  try {
+    const win = getCurrentTauriWindowHandle();
+    if (win?.isDecorated) {
+      return Boolean(await win.isDecorated());
+    }
+    const invoke = getTauriInvoke();
+    if (invoke) {
+      return Boolean(await invoke<boolean>('plugin:window|is_decorated', { label: 'main' }));
+    }
+  } catch {
+    // fallback if capability query isn't exposed
+  }
+  return true;
+};
+
+export const isDesktopWindowMaximized = async (): Promise<boolean> => {
+  if (!isTauriRuntime()) return false;
+  try {
+    const win = getCurrentTauriWindowHandle();
+    if (win?.isMaximized) {
+      return Boolean(await win.isMaximized());
+    }
+    const invoke = getTauriInvoke();
+    if (invoke) {
+      return Boolean(await invoke<boolean>('plugin:window|is_maximized', { label: 'main' }));
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+};
+
+export const minimizeDesktopWindow = async (): Promise<void> => {
+  if (!isTauriRuntime()) return;
+  try {
+    const win = getCurrentTauriWindowHandle();
+    if (win?.minimize) {
+      await win.minimize();
+      return;
+    }
+    await getTauriInvoke()?.('plugin:window|minimize', { label: 'main' });
+  } catch {
+    // ignore
+  }
+};
+
+export const toggleMaximizeDesktopWindow = async (): Promise<void> => {
+  if (!isTauriRuntime()) return;
+  try {
+    const win = getCurrentTauriWindowHandle();
+    if (win?.toggleMaximize) {
+      await win.toggleMaximize();
+      return;
+    }
+    await getTauriInvoke()?.('plugin:window|toggle_maximize', { label: 'main' });
+  } catch {
+    // ignore
+  }
+};
+
+export const closeDesktopWindow = async (): Promise<void> => {
+  if (!isTauriRuntime()) return;
+  try {
+    const win = getCurrentTauriWindowHandle();
+    if (win?.close) {
+      await win.close();
+      return;
+    }
+    await getTauriInvoke()?.('plugin:window|close', { label: 'main' });
+  } catch {
+    // ignore
+  }
+};
+
+export const startDesktopWindowDragging = async (): Promise<void> => {
+  if (!isTauriRuntime()) return;
+  try {
+    const win = getCurrentTauriWindowHandle();
+    if (win?.startDragging) {
+      await win.startDragging();
+      return;
+    }
+    await getTauriInvoke()?.('plugin:window|start_dragging', { label: 'main' });
+  } catch {
+    // ignore
+  }
+};
+
+export const subscribeDesktopWindowResize = (callback: () => void): (() => void) => {
+  if (!isTauriRuntime()) return () => {};
+  let active = true;
+  let unlistenWin: (() => void) | null = null;
+
+  const win = getCurrentTauriWindowHandle();
+  if (win?.onResized) {
+    void win
+      .onResized(() => {
+        if (active) callback();
+      })
+      .then((fn) => {
+        if (active) unlistenWin = fn;
+        else fn();
+      })
+      .catch(() => {});
+  } else {
+    const listen = getTauriGlobal()?.event?.listen;
+    if (listen) {
+      void listen('tauri://resize', () => {
+        if (active) callback();
+      })
+        .then((fn) => {
+          if (active) unlistenWin = fn;
+          else fn();
+        })
+        .catch(() => {});
+    }
+  }
+
+  window.addEventListener('resize', callback);
+  return () => {
+    active = false;
+    window.removeEventListener('resize', callback);
+    unlistenWin?.();
+  };
 };
 
 const extractFileName = (filePath: string): string => {

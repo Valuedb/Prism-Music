@@ -102,3 +102,31 @@ test('computeFolderSyncDelta: در صورت قطع دسترسی موقت به د
   assert.deepEqual(delta.removedIds, []);
   assert.deepEqual(delta.missingIds, ['s-usb-1']);
 });
+
+test('computeFolderSyncDelta: مسیرهای تکراری ردشده دوباره در صف آنالیز قرار نمی‌گیرند', () => {
+  const songs: Song[] = [
+    makeSong({
+      id: 's-orig',
+      sourcePath: 'D:\\Music\\orig.mp3',
+      linkedFolderPath: 'D:\\Music',
+    }),
+  ];
+
+  const scan: DesktopFolderScanResult = {
+    folderPath: 'D:\\Music',
+    folderName: 'Music',
+    files: [
+      { path: 'D:\\Music\\orig.mp3', name: 'orig.mp3', folder: 'Music' },
+      { path: 'D:\\Music\\dup-copy.mp3', name: 'dup-copy.mp3', folder: 'Music' },
+      { path: 'D:\\Music\\fresh.mp3', name: 'fresh.mp3', folder: 'Music' },
+    ],
+  };
+
+  const ignored = new Set([normalizeDiskPath('D:\\Music\\dup-copy.mp3')]);
+  const delta = computeFolderSyncDelta(scan, songs, 'D:\\Music', ignored);
+  assert.deepEqual(
+    delta.newEntries.map((e) => e.path),
+    ['D:\\Music\\fresh.mp3']
+  );
+  assert.deepEqual(delta.removedIds, []);
+});
