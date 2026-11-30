@@ -38,6 +38,7 @@ interface QueueDrawerProps {
   onRemoveFromQueue: (index: number) => void;
   onRemoveSelectedFromQueue?: (indices: number[]) => void;
   onPlayNextInQueue?: (index: number) => void;
+  onPlayNextQueueIndices?: (indices: number[]) => void;
   onReorderQueue: (fromIndex: number, toIndex: number) => void;
   onClearQueue: () => void;
   onShuffleQueue: () => void;
@@ -71,6 +72,7 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
   onRemoveFromQueue,
   onRemoveSelectedFromQueue,
   onPlayNextInQueue,
+  onPlayNextQueueIndices,
   onReorderQueue,
   onClearQueue,
   onShuffleQueue,
@@ -670,6 +672,36 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
     t.addedToPlaylistMsg,
   ]);
 
+  const selectedMovableIndices = useMemo(
+    () => selectedQueueIndices.filter((idx) => idx !== currentDisplayIndex),
+    [selectedQueueIndices, currentDisplayIndex]
+  );
+
+  const handlePlayNextSelected = useCallback(() => {
+    if (selectedMovableIndices.length === 0) return;
+    if (onPlayNextQueueIndices) {
+      onPlayNextQueueIndices(selectedMovableIndices);
+    } else if (onPlayNextInQueue) {
+      const sortedAsc = [...selectedMovableIndices].sort((a, b) => a - b);
+      sortedAsc.slice().reverse().forEach((idx) => onPlayNextInQueue(idx));
+    } else {
+      return;
+    }
+    setSelectedQueueIndices([]);
+    lastSelectedAnchorRef.current = null;
+    setIsSelectMode(false);
+    showFeedback(
+      t.addedToPlayNext || (t.close !== 'Close' ? 'به پخش بعدی اضافه شد' : 'Added to Play Next')
+    );
+  }, [
+    selectedMovableIndices,
+    onPlayNextQueueIndices,
+    onPlayNextInQueue,
+    showFeedback,
+    t.addedToPlayNext,
+    t.close,
+  ]);
+
   const handleDeleteSelected = useCallback(() => {
     if (selectedQueueIndices.length === 0) return;
     if (onRemoveSelectedFromQueue) {
@@ -922,26 +954,23 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
                       setSelectedQueueIndices([]);
                       lastSelectedAnchorRef.current = null;
                     }}
-                    title={t.done || 'تایید'}
+                    title={t.done || (isRTL ? 'تایید' : 'Done')}
+                    aria-label={t.done || (isRTL ? 'تایید' : 'Done')}
                     style={{
+                      width: '30px',
+                      height: '30px',
                       background: primaryColor,
                       border: 'none',
                       color: theme.colors.onPrimary || '#ffffff',
                       cursor: 'pointer',
-                      height: '30px',
-                      padding: '0 10px',
+                      padding: 0,
                       borderRadius: '9px',
                       display: 'inline-flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      gap: '4px',
-                      fontSize: '0.7188rem',
-                      fontWeight: 600,
-                      whiteSpace: 'nowrap',
                     }}
                   >
-                    <Check size={14} />
-                    <span>{t.done || (isRTL ? 'تایید' : 'Done')}</span>
+                    <Check size={15} />
                   </button>
                 ) : (
                   <>
@@ -1106,7 +1135,7 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
               </div>
             </div>
 
-            {/* نوار عملیات انتخاب چندتایی: انتخاب همه، افزودن به پلی‌لیست و حذف */}
+            {/* نوار عملیات انتخاب چندتایی: انتخاب همه، پخش بعدی، افزودن به پلی‌لیست و حذف */}
             <AnimatePresence>
               {isSelectMode && queue.length > 0 && (
                 <motion.div
@@ -1116,17 +1145,23 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
                   transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                   style={{
                     display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
+                    flexDirection: 'column',
                     gap: '6px',
-                    padding: '6px 8px',
+                    padding: '7px 8px',
                     borderRadius: '11px',
                     backgroundColor: withAlpha(primaryColor, theme.isDark ? 0.12 : 0.08),
                     border: `1px solid ${withAlpha(primaryColor, 0.25)}`,
                     overflow: 'hidden',
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '8px',
+                    }}
+                  >
                     <button
                       type="button"
                       onClick={() => {
@@ -1141,8 +1176,8 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
                         backgroundColor: allVisibleSelected ? primaryColor : 'transparent',
                         color: allVisibleSelected ? theme.colors.onPrimary || '#fff' : textPrimary,
                         borderRadius: '8px',
-                        height: '30px',
-                        padding: '0 9px',
+                        height: '28px',
+                        padding: '0 10px',
                         fontSize: '0.7188rem',
                         fontWeight: 600,
                         cursor: 'pointer',
@@ -1164,23 +1199,69 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
                         whiteSpace: 'nowrap',
                       }}
                     >
-                      {selectedQueueIndices.length}
+                      {selectedQueueIndices.length} {t.selected || (isRTL ? 'انتخاب‌شده' : 'Selected')}
                     </span>
                   </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    {(onPlayNextQueueIndices || onPlayNextInQueue) && (
+                      <button
+                        type="button"
+                        disabled={selectedMovableIndices.length === 0}
+                        onClick={handlePlayNextSelected}
+                        style={{
+                          flex: '1 1 auto',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: '4px',
+                          border: `1px solid ${
+                            selectedMovableIndices.length > 0
+                              ? withAlpha(primaryColor, 0.35)
+                              : 'transparent'
+                          }`,
+                          borderRadius: '8px',
+                          height: '28px',
+                          padding: '0 8px',
+                          backgroundColor:
+                            selectedMovableIndices.length > 0
+                              ? withAlpha(primaryColor, theme.isDark ? 0.2 : 0.14)
+                              : withAlpha(textSecondary, 0.14),
+                          color:
+                            selectedMovableIndices.length > 0 ? primaryColor : textSecondary,
+                          fontSize: '0.7188rem',
+                          fontWeight: 600,
+                          cursor:
+                            selectedMovableIndices.length > 0 ? 'pointer' : 'not-allowed',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        <ListStart size={13} />
+                        <span>{t.playNext || (isRTL ? 'پخش بعدی' : 'Play Next')}</span>
+                      </button>
+                    )}
+
                     {(onAddSongsToPlaylist || onAddSongToPlaylist || onCreatePlaylist) && (
                       <button
                         type="button"
                         disabled={selectedQueueIndices.length === 0}
                         onClick={handleOpenAddSelectedToPlaylist}
                         style={{
+                          flex: '1 1 auto',
                           display: 'inline-flex',
                           alignItems: 'center',
+                          justifyContent: 'center',
                           gap: '4px',
                           border: 'none',
                           borderRadius: '8px',
-                          height: '30px',
+                          height: '28px',
                           padding: '0 9px',
                           backgroundColor:
                             selectedQueueIndices.length > 0
@@ -1208,10 +1289,11 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
                       style={{
                         display: 'inline-flex',
                         alignItems: 'center',
+                        justifyContent: 'center',
                         gap: '4px',
                         border: 'none',
                         borderRadius: '8px',
-                        height: '30px',
+                        height: '28px',
                         padding: '0 9px',
                         backgroundColor:
                           selectedQueueIndices.length > 0

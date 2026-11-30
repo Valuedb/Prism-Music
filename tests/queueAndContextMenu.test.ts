@@ -5,6 +5,17 @@ import {
   computeAnchorMenuPosition,
 } from '../src/utils/contextMenu.ts';
 import { removeIndicesFromQueue } from '../src/utils/queueDrag.ts';
+import { moveSongsAfterCurrentInQueue } from '../src/player/queue.ts';
+import type { Song } from '../src/types/index.ts';
+
+const makeSong = (id: string): Song => ({
+  id,
+  name: id,
+  artist: 'Artist',
+  album: 'Album',
+  duration: 180,
+  src: `${id}.mp3`,
+});
 
 test('clampContextMenuPosition keeps cursor menu inside right/bottom edges on 800x600 window', () => {
   const pos = clampContextMenuPosition({
@@ -84,4 +95,42 @@ test('removeIndicesFromQueue removes active slot 0 cleanly without leaving the d
   assert.equal(result.currentIndex, -1);
   assert.deepEqual(result.priorityIndices, [1]);
 });
+
+test('moveSongsAfterCurrentInQueue moves multiple selections around current song right after it in ascending order', () => {
+  const queue = ['a', 'b', 'c', 'd', 'now', 'e', 'f'].map(makeSong);
+  const res = moveSongsAfterCurrentInQueue(queue, [5, 0, 2, 4], 'now', 4);
+
+  assert.deepEqual(
+    res.queue.map((s) => s.id),
+    ['b', 'd', 'now', 'a', 'c', 'e', 'f']
+  );
+  assert.equal(res.currentIndex, 2);
+  assert.deepEqual(res.movedIds, ['a', 'c', 'e']);
+  assert.deepEqual(res.targetIndices, [3, 4, 5]);
+});
+
+test('moveSongsAfterCurrentInQueue ignores active-only selection without mutating queue', () => {
+  const queue = ['a', 'now', 'b'].map(makeSong);
+  const res = moveSongsAfterCurrentInQueue(queue, [1], 'now', 1);
+
+  assert.deepEqual(
+    res.queue.map((s) => s.id),
+    ['a', 'now', 'b']
+  );
+  assert.equal(res.movedIds.length, 0);
+  assert.equal(res.currentIndex, 1);
+});
+
+test('moveSongsAfterCurrentInQueue places moved items at fallbackInsertIndex when current song is absent', () => {
+  const queue = ['a', 'b', 'c', 'd'].map(makeSong);
+  const res = moveSongsAfterCurrentInQueue(queue, [3, 1], null, -1, 1);
+
+  assert.deepEqual(
+    res.queue.map((s) => s.id),
+    ['a', 'b', 'd', 'c']
+  );
+  assert.equal(res.targetStartIndex, 1);
+  assert.deepEqual(res.targetIndices, [1, 2]);
+});
+
 

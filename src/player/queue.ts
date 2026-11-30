@@ -211,6 +211,108 @@ export const moveSongAfterCurrentInQueue = (
   return { queue: next, movedId: moved.id, targetIndex };
 };
 
+export interface MoveSongsAfterCurrentResult {
+  queue: Song[];
+  movedIds: string[];
+  targetStartIndex: number;
+  targetIndices: number[];
+  currentIndex: number;
+  oldToNewIndex: Map<number, number>;
+}
+
+/**
+ * انتقال هم‌زمان چند آهنگ انتخاب‌شده در صف به جایگاه بلافاصله بعد از آهنگ در حال پخش (با حفظ ترتیب نسبی آن‌ها)
+ */
+export const moveSongsAfterCurrentInQueue = (
+  queue: readonly Song[],
+  fromIndices: readonly number[],
+  currentSongId: string | null,
+  currentIndex = -1,
+  fallbackInsertIndex = -1
+): MoveSongsAfterCurrentResult => {
+  const currentIdx = resolveExactCurrentIndex(
+    queue,
+    currentSongId,
+    currentIndex,
+    fallbackInsertIndex < 0
+  );
+
+  const uniqueSorted = Array.from(
+    new Set(
+      fromIndices.filter(
+        (idx) => Number.isInteger(idx) && idx >= 0 && idx < queue.length && idx !== currentIdx
+      )
+    )
+  ).sort((a, b) => a - b);
+
+  const identityMap = new Map<number, number>();
+  for (let i = 0; i < queue.length; i++) {
+    identityMap.set(i, i);
+  }
+
+  if (uniqueSorted.length === 0) {
+    return {
+      queue: [...queue],
+      movedIds: [],
+      targetStartIndex: -1,
+      targetIndices: [],
+      currentIndex: currentIdx,
+      oldToNewIndex: identityMap,
+    };
+  }
+
+  const moveSet = new Set(uniqueSorted);
+  const rawInsertSlot =
+    currentIdx !== -1
+      ? currentIdx + 1
+      : Number.isInteger(fallbackInsertIndex) &&
+        fallbackInsertIndex >= 0 &&
+        fallbackInsertIndex <= queue.length
+      ? fallbackInsertIndex
+      : 0;
+
+  let removedBeforeSlot = 0;
+  for (const idx of uniqueSorted) {
+    if (idx < rawInsertSlot) removedBeforeSlot += 1;
+  }
+
+  const remainingEntries: { song: Song; oldIdx: number }[] = [];
+  const movedEntries: { song: Song; oldIdx: number }[] = [];
+  for (let i = 0; i < queue.length; i++) {
+    if (moveSet.has(i)) {
+      movedEntries.push({ song: queue[i], oldIdx: i });
+    } else {
+      remainingEntries.push({ song: queue[i], oldIdx: i });
+    }
+  }
+
+  const targetStartIndex = Math.max(0, Math.min(remainingEntries.length, rawInsertSlot - removedBeforeSlot));
+  const combinedEntries = [
+    ...remainingEntries.slice(0, targetStartIndex),
+    ...movedEntries,
+    ...remainingEntries.slice(targetStartIndex),
+  ];
+
+  const oldToNewIndex = new Map<number, number>();
+  const nextQueue: Song[] = [];
+  combinedEntries.forEach((entry, newIdx) => {
+    oldToNewIndex.set(entry.oldIdx, newIdx);
+    nextQueue.push(entry.song);
+  });
+
+  const targetIndices = movedEntries.map((_, offset) => targetStartIndex + offset);
+  const nextCurrent = currentIdx !== -1 ? oldToNewIndex.get(currentIdx) ?? -1 : -1;
+
+  return {
+    queue: nextQueue,
+    movedIds: movedEntries.map((e) => e.song.id),
+    targetStartIndex,
+    targetIndices,
+    currentIndex: nextCurrent,
+    oldToNewIndex,
+  };
+};
+
 /**
  * محاسبه‌ی مکان رزرو ادامه‌ی پخش (Resume Anchor) هنگام حذف آهنگ در حال پخش از صف.
  * باعث می‌شود پس از پایان آهنگ فعلی یا زدن دکمه «بعدی»، صف از ادامه همان نقطه پخش شود نه از خانه اول!

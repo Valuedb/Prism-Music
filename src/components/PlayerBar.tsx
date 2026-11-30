@@ -3,7 +3,16 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Heart, PictureInPicture2 } from 'lucide-react';
 import { DEFAULT_PLAYBACK_PREFERENCES, PLAY_COUNT_THRESHOLD_SECONDS } from '../player/constants';
-import type { DisplaySettings, PlaybackPreferences, Playlist, RepeatMode, SleepTimerState, Song, SoundSettings } from '../types';
+import type {
+  DesktopMiniPlayerState,
+  DisplaySettings,
+  PlaybackPreferences,
+  Playlist,
+  RepeatMode,
+  SleepTimerState,
+  Song,
+  SoundSettings,
+} from '../types';
 import { FullScreenPlayer } from './FullScreenPlayer';
 import { PopupPlayerView } from './PopupPlayerView';
 import { QueueDrawer } from './QueueDrawer';
@@ -13,6 +22,7 @@ import { ProgressScrubber } from './ProgressScrubber';
 import { VolumeIcon, VolumeScrubber } from './VolumeScrubber';
 import { syncMediaSession, syncMediaSessionPosition } from '../utils/mediaSession';
 import { DEFAULT_SOUND_SETTINGS, audioEffects } from '../player/audioEffects';
+import { computeTransitionWindow } from '../player/transitions';
 import { DEFAULT_DISPLAY_SETTINGS } from '../theme';
 import { mixHex, withAlpha } from '../utils/color';
 import { usePersistentState } from '../hooks/usePersistentState';
@@ -52,6 +62,7 @@ interface PlayerBarProps {
   removeFromQueue: (index: number) => void;
   removeFromQueueIndices?: (indices: number[]) => void;
   onPlayNextInQueue?: (index: number) => void;
+  onPlayNextQueueIndices?: (indices: number[]) => void;
   playNext: () => boolean;
   playPrev: () => boolean;
   reorderQueue: (fromIndex: number, toIndex: number) => void;
@@ -112,6 +123,29 @@ const applyDeckPlaybackParams = (
   flagged.mozPreservesPitch = preservePitch;
 };
 
+const waitForAudioReady = (audio: HTMLAudioElement, timeoutMs = 1800): Promise<boolean> => {
+  if (audio.readyState >= 2) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    let settled = false;
+    let timer = 0;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      audio.removeEventListener('canplay', onReady);
+      audio.removeEventListener('loadeddata', onReady);
+      audio.removeEventListener('error', onError);
+      resolve(ok);
+    };
+    const onReady = () => finish(true);
+    const onError = () => finish(false);
+    audio.addEventListener('canplay', onReady, { once: true });
+    audio.addEventListener('loadeddata', onReady, { once: true });
+    audio.addEventListener('error', onError, { once: true });
+    timer = window.setTimeout(() => finish(audio.readyState >= 2), timeoutMs);
+  });
+};
+
 export const PlayerBar = ({
   currentSong,
   queue,
@@ -119,6 +153,7 @@ export const PlayerBar = ({
   removeFromQueue,
   removeFromQueueIndices,
   onPlayNextInQueue,
+  onPlayNextQueueIndices,
   playNext,
   playPrev,
   reorderQueue,
@@ -196,6 +231,7 @@ export const PlayerBar = ({
   } | null>(null);
   const [isNowPlayingOpen, setIsNowPlayingOpen] = useState(false);
   const [isPopupOpen, setIsPopupOpen] = useState(false);
+  const [isNativeMiniPlayerOpen, setIsNativeMiniPlayerOpen] = useState(false);
   const [isHeartPopping, setIsHeartPopping] = useState(false);
   const heartTimerRef = useRef<number | null>(null);
 
@@ -252,10 +288,12 @@ export const PlayerBar = ({
   }, []);
 
   useEffect(() => {
-    if (!currentSong && isPopupOpen) {
+    if (!currentSong && (isPopupOpen || isNativeMiniPlayerOpen)) {
       setIsPopupOpen(false);
+      setIsNativeMiniPlayerOpen(false);
+      void window.desktopRuntime?.closeMiniPlayerWindow?.();
     }
-  }, [currentSong, isPopupOpen]);
+  }, [currentSong, isNativeMiniPlayerOpen, isPopupOpen]);
 
   useEffect(() => {
     return () => {
@@ -265,6 +303,7 @@ export const PlayerBar = ({
       if (volumeCloseTimerRef.current) {
         window.clearTimeout(volumeCloseTimerRef.current);
       }
+      void window.desktopRuntime?.closeMiniPlayerWindow?.();
     };
   }, []);
 
@@ -279,8 +318,14 @@ export const PlayerBar = ({
   const pendingResumeTimeRef = useRef<number | null>(null);
   const pauseFadeTimerRef = useRef<number | null>(null);
   const suppressNextPauseSyncRef = useRef(false);
-  const crossfadingToIdRef = useRef<string | null>(null);
+  const crossfadeSessionRef = useRef<{
+    token: number;
+    toSongId: string;
+    outgoingDeck: 'A' | 'B';
+  } | null>(null);
+  const crossfadeSeqRef = useRef(0);
   const crossfadeCleanupTimerRef = useRef<number | null>(null);
+  const gaplessTimerRef = useRef<number | null>(null);
   const preloadedRef = useRef<{ songId: string; url: string } | null>(null);
   const skipNextLoadRef = useRef<string | null>(null);
   const loadSeqRef = useRef(0);
@@ -317,7 +362,7 @@ export const PlayerBar = ({
     [getDesktopSourceCache, getProtectedAudioUrls]
   );
 
-  // رفرنس‌های پایدار برای جلوگیری از closure کهنه در MediaSession و کلیدهای میانبر
+  // رفرنس‌های پایدار برای جلوگیری از closure کهنه در MediaSession، کلیدهای میانبر و انتقال صوتی
   const currentSongRef = useRef<Song | null>(currentSong);
   const playNextRef = useRef(playNext);
   const playPrevRef = useRef(playPrev);
@@ -325,6 +370,8 @@ export const PlayerBar = ({
   const onToggleFavoriteRef = useRef(onToggleFavorite);
   const onSongStartedRef = useRef(onSongStarted);
   const songDurationRef = useRef<number>(currentSong?.duration || 0);
+  const soundSettingsRef = useRef<SoundSettings>(soundSettings);
+  const effectiveVolumeRef = useRef<number>(effectiveVolume);
 
   useEffect(() => {
     currentSongRef.current = currentSong;
@@ -334,7 +381,34 @@ export const PlayerBar = ({
     onToggleFavoriteRef.current = onToggleFavorite;
     onSongStartedRef.current = onSongStarted;
     songDurationRef.current = currentSong?.duration || 0;
+    soundSettingsRef.current = soundSettings;
+    effectiveVolumeRef.current = effectiveVolume;
   });
+
+  const stopDeckCleanly = useCallback((audio: HTMLAudioElement | null) => {
+    if (!audio) return;
+    audioEffects.cancelDeckFade(audio);
+    if (!audio.paused) {
+      audio.pause();
+    }
+    audio.removeAttribute('src');
+    audio.load();
+    audioEffects.setDeckGain(audio, 1, 0);
+  }, []);
+
+  const clearPendingTransitions = useCallback(() => {
+    if (crossfadeCleanupTimerRef.current) {
+      window.clearTimeout(crossfadeCleanupTimerRef.current);
+      crossfadeCleanupTimerRef.current = null;
+    }
+    if (gaplessTimerRef.current) {
+      window.clearTimeout(gaplessTimerRef.current);
+      gaplessTimerRef.current = null;
+    }
+    crossfadeSeqRef.current += 1;
+    crossfadeSessionRef.current = null;
+    preloadingSongIdRef.current = null;
+  }, []);
 
   const getLivePlaybackTime = useCallback(() => {
     const audio = getActiveAudio();
@@ -366,10 +440,31 @@ export const PlayerBar = ({
       soundSettings.playbackSpeed,
       soundSettings.preservePitch
     );
+    if (gaplessTimerRef.current) {
+      window.clearTimeout(gaplessTimerRef.current);
+      gaplessTimerRef.current = null;
+    }
+    if (currentSongRef.current) {
+      const live = getLivePlaybackTime();
+      if (live && live.duration > 0) {
+        syncMediaSessionPosition(
+          live.duration,
+          live.currentTime,
+          Math.max(0.5, Math.min(2, soundSettings.playbackSpeed || 1))
+        );
+      }
+    }
     if (volume > 0) {
       lastNonZeroVolumeRef.current = volume;
     }
-  }, [volume, effectiveVolume, soundSettings.playbackSpeed, soundSettings.preservePitch]);
+  }, [volume, effectiveVolume, soundSettings.playbackSpeed, soundSettings.preservePitch, getLivePlaybackTime]);
+
+  useEffect(() => {
+    if ((soundSettings.crossfadeSeconds > 0 || !soundSettings.gaplessPlayback) && gaplessTimerRef.current) {
+      window.clearTimeout(gaplessTimerRef.current);
+      gaplessTimerRef.current = null;
+    }
+  }, [soundSettings.crossfadeSeconds, soundSettings.gaplessPlayback]);
 
   // اتصال هر دو دک صوتی به موتور اکولایزر و افکت‌ها + فعال‌سازی AudioContext با اولین تعامل کاربر
   useEffect(() => {
@@ -388,6 +483,7 @@ export const PlayerBar = ({
       window.removeEventListener('keydown', unlockAudioCtx, { capture: true });
       if (pauseFadeTimerRef.current) window.clearTimeout(pauseFadeTimerRef.current);
       if (crossfadeCleanupTimerRef.current) window.clearTimeout(crossfadeCleanupTimerRef.current);
+      if (gaplessTimerRef.current) window.clearTimeout(gaplessTimerRef.current);
       cache?.revokeAll();
     };
   }, [getDesktopSourceCache]);
@@ -433,31 +529,24 @@ export const PlayerBar = ({
       retriedRecoveryRef.current = null;
       const active = getActiveAudio();
       if (active) {
-        setDuration(active.duration || songDurationRef.current || 0);
+        const nextDur =
+          Number.isFinite(active.duration) && active.duration > 0
+            ? active.duration
+            : songDurationRef.current || 0;
+        setDuration(nextDur);
         setCurrentTime(active.currentTime || 0);
       }
       return;
     }
 
-    if (crossfadeCleanupTimerRef.current) {
-      window.clearTimeout(crossfadeCleanupTimerRef.current);
-      crossfadeCleanupTimerRef.current = null;
-    }
+    clearPendingTransitions();
     if (pauseFadeTimerRef.current) {
       window.clearTimeout(pauseFadeTimerRef.current);
       pauseFadeTimerRef.current = null;
     }
-    crossfadingToIdRef.current = null;
     preloadedRef.current = null;
 
-    const standby = getStandbyAudio();
-    if (standby) {
-      audioEffects.cancelDeckFade(standby);
-      standby.pause();
-      standby.removeAttribute('src');
-      standby.load();
-      audioEffects.setDeckGain(standby, 1, 0);
-    }
+    stopDeckCleanly(getStandbyAudio());
 
     const audio = getActiveAudio();
     if (!audio) return;
@@ -528,12 +617,13 @@ export const PlayerBar = ({
       pendingResumeTimeRef.current = null;
       suppressNextPauseSyncRef.current = false;
       void audioEffects.resumeContext();
-      audioEffects.setDeckGain(audio, 0.001, 0);
+      const useFade = soundSettingsRef.current.fadeOnPlayPause;
+      audioEffects.setDeckGain(audio, 0.0001, 0);
       audio
         .play()
         .then(() => {
           if (cancelled || loadSeqRef.current !== myLoadSeq) return;
-          audioEffects.setDeckGain(audio, 1, soundSettings.fadeOnPlayPause ? 0.2 : 0.022);
+          audioEffects.setDeckGain(audio, 1, useFade ? 0.2 : 0.022, { startGain: 0.0001 });
           handlePlayState(true);
         })
         .catch((err: unknown) => {
@@ -585,6 +675,223 @@ export const PlayerBar = ({
     };
   }, [currentSong, getActiveAudio]);
 
+  const preloadNextSongIntoStandby = useCallback(
+    (nextSong: Song) => {
+      const standby = getStandbyAudio();
+      if (!standby || crossfadeSessionRef.current) return;
+      if (preloadedRef.current?.songId === nextSong.id) return;
+      if (preloadingSongIdRef.current === nextSong.id) return;
+
+      const myLoadSeq = loadSeqRef.current;
+      preloadingSongIdRef.current = nextSong.id;
+      void resolveSongPlaybackUrl(nextSong)
+        .then((resolvedNextUrl) => {
+          if (preloadingSongIdRef.current !== nextSong.id) return;
+          preloadingSongIdRef.current = null;
+          if (loadSeqRef.current !== myLoadSeq || crossfadeSessionRef.current) return;
+          if (peekNextRef.current?.()?.id !== nextSong.id) return;
+          preloadedRef.current = { songId: nextSong.id, url: resolvedNextUrl };
+          applyAudioCorsPolicy(standby, resolvedNextUrl);
+          standby.src = resolvedNextUrl;
+          standby.preload = 'auto';
+          standby.currentTime = 0;
+          standby.load();
+        })
+        .catch(() => {
+          if (preloadingSongIdRef.current === nextSong.id) {
+            preloadingSongIdRef.current = null;
+          }
+        });
+    },
+    [getStandbyAudio, resolveSongPlaybackUrl]
+  );
+
+  const commitGaplessStandbyHandoff = useCallback(
+    (nextSong: Song): boolean => {
+      const standby = getStandbyAudio();
+      const outgoing = getActiveAudio();
+      if (
+        !standby ||
+        preloadedRef.current?.songId !== nextSong.id ||
+        standby.readyState < 2
+      ) {
+        return false;
+      }
+
+      if (gaplessTimerRef.current) {
+        window.clearTimeout(gaplessTimerRef.current);
+        gaplessTimerRef.current = null;
+      }
+
+      const outgoingDeck = activeDeckRef.current;
+      const nextDeck: 'A' | 'B' = outgoingDeck === 'A' ? 'B' : 'A';
+      const snd = soundSettingsRef.current;
+
+      audioEffects.attach(standby);
+      applyDeckPlaybackParams(
+        standby,
+        effectiveVolumeRef.current,
+        snd.playbackSpeed,
+        snd.preservePitch
+      );
+      audioEffects.setDeckGain(standby, 1, 0);
+      standby.currentTime = 0;
+      activeDeckRef.current = nextDeck;
+
+      void standby
+        .play()
+        .then(() => {
+          if (activeDeckRef.current !== nextDeck) return;
+          if (outgoing && !outgoing.paused) {
+            outgoing.pause();
+          }
+          if (outgoing) {
+            outgoing.removeAttribute('src');
+            outgoing.load();
+            audioEffects.setDeckGain(outgoing, 1, 0);
+          }
+          skipNextLoadRef.current = nextSong.id;
+          preloadedRef.current = null;
+          playNextRef.current();
+        })
+        .catch(() => {
+          activeDeckRef.current = outgoingDeck;
+          if (!playNextRef.current()) {
+            handlePlayState(false);
+          }
+        });
+
+      return true;
+    },
+    [getActiveAudio, getStandbyAudio, handlePlayState]
+  );
+
+  const startCrossfadeTransition = useCallback(
+    async (
+      outgoing: HTMLAudioElement,
+      nextSong: Song,
+      nextDeck: 'A' | 'B',
+      effectiveCrossfade: number,
+      fallbackTotalDur: number
+    ) => {
+      const standby = getStandbyAudio();
+      if (!standby || crossfadeSessionRef.current) return;
+
+      if (gaplessTimerRef.current) {
+        window.clearTimeout(gaplessTimerRef.current);
+        gaplessTimerRef.current = null;
+      }
+
+      const outgoingDeck: 'A' | 'B' = nextDeck === 'A' ? 'B' : 'A';
+      const myCrossfadeSeq = ++crossfadeSeqRef.current;
+      const myLoadSeq = loadSeqRef.current;
+      crossfadeSessionRef.current = {
+        token: myCrossfadeSeq,
+        toSongId: nextSong.id,
+        outgoingDeck,
+      };
+      preloadingSongIdRef.current = null;
+
+      const isStale = () =>
+        crossfadeSeqRef.current !== myCrossfadeSeq ||
+        loadSeqRef.current !== myLoadSeq ||
+        activeDeckRef.current !== outgoingDeck ||
+        outgoing.paused;
+
+      try {
+        if (preloadedRef.current?.songId !== nextSong.id) {
+          const resolvedUrl = await resolveSongPlaybackUrl(nextSong);
+          if (isStale() || outgoing.ended) {
+            if (crossfadeSessionRef.current?.token === myCrossfadeSeq) {
+              crossfadeSessionRef.current = null;
+            }
+            return;
+          }
+          applyAudioCorsPolicy(standby, resolvedUrl);
+          standby.src = resolvedUrl;
+          standby.preload = 'auto';
+          standby.currentTime = 0;
+          standby.load();
+          preloadedRef.current = { songId: nextSong.id, url: resolvedUrl };
+        }
+
+        const ready = await waitForAudioReady(standby, 1800);
+        if (isStale()) {
+          if (crossfadeSessionRef.current?.token === myCrossfadeSeq) {
+            crossfadeSessionRef.current = null;
+          }
+          return;
+        }
+        if (!ready && standby.error) {
+          stopDeckCleanly(standby);
+          if (crossfadeSessionRef.current?.token === myCrossfadeSeq) {
+            crossfadeSessionRef.current = null;
+          }
+          return;
+        }
+
+        const snd = soundSettingsRef.current;
+        const speed = Math.max(0.5, Math.min(2, snd.playbackSpeed || 1));
+        const liveDur =
+          Number.isFinite(outgoing.duration) && outgoing.duration > 0
+            ? outgoing.duration
+            : fallbackTotalDur;
+        const wallRem =
+          liveDur > 0 && !outgoing.ended
+            ? Math.max(0, (liveDur - outgoing.currentTime) / speed)
+            : 0;
+        const fadeDur =
+          wallRem > 0.14
+            ? Math.max(0.25, Math.min(effectiveCrossfade, Math.max(0.25, wallRem - 0.06)))
+            : 0.04;
+
+        audioEffects.attach(outgoing);
+        audioEffects.attach(standby);
+        void audioEffects.resumeContext();
+        applyDeckPlaybackParams(standby, effectiveVolumeRef.current, speed, snd.preservePitch);
+
+        standby.currentTime = 0;
+        audioEffects.setDeckGain(standby, 0.0001, 0);
+        activeDeckRef.current = nextDeck;
+
+        await standby.play();
+
+        if (crossfadeSeqRef.current !== myCrossfadeSeq || loadSeqRef.current !== myLoadSeq) {
+          stopDeckCleanly(standby);
+          activeDeckRef.current = outgoingDeck;
+          return;
+        }
+
+        if (crossfadeCleanupTimerRef.current) {
+          window.clearTimeout(crossfadeCleanupTimerRef.current);
+          crossfadeCleanupTimerRef.current = null;
+        }
+
+        audioEffects.crossfadeDecks(outgoing, standby, fadeDur);
+        skipNextLoadRef.current = nextSong.id;
+        preloadedRef.current = null;
+
+        crossfadeCleanupTimerRef.current = window.setTimeout(() => {
+          crossfadeCleanupTimerRef.current = null;
+          if (crossfadeSessionRef.current?.token === myCrossfadeSeq) {
+            crossfadeSessionRef.current = null;
+          }
+          stopDeckCleanly(outgoing);
+        }, Math.round(fadeDur * 1000) + 90);
+
+        playNextRef.current();
+      } catch {
+        activeDeckRef.current = outgoingDeck;
+        skipNextLoadRef.current = null;
+        if (crossfadeSessionRef.current?.token === myCrossfadeSeq) {
+          crossfadeSessionRef.current = null;
+        }
+        audioEffects.setDeckGain(standby, 1, 0);
+      }
+    },
+    [getStandbyAudio, resolveSongPlaybackUrl, stopDeckCleanly]
+  );
+
   const handleTimeUpdate = (deck: 'A' | 'B') => {
     if (deck !== activeDeckRef.current) return;
     if (pauseFadeTimerRef.current) return;
@@ -625,132 +932,52 @@ export const PlayerBar = ({
       }
     }
 
-    // مدیریت Crossfade و پیش‌بارگذاری Gapless
+    // مدیریت هوشمند Crossfade و Gapless با احتساب سرعت پخش و پیش‌بارگذاری به موقع
     if (
       totalDur > 0 &&
       Number.isFinite(totalDur) &&
       repeatMode !== 'one' &&
       sleepTimer?.mode !== 'songEnd'
     ) {
-      const remaining = totalDur - nowTime;
-      const crossfadeSec = soundSettings.crossfadeSeconds || 0;
+      const snd = soundSettingsRef.current;
+      const win = computeTransitionWindow({
+        currentTime: nowTime,
+        duration: totalDur,
+        playbackSpeed: snd.playbackSpeed,
+        crossfadeSeconds: snd.crossfadeSeconds,
+        gaplessPlayback: snd.gaplessPlayback,
+      });
 
-      if (
-        crossfadeSec > 0 &&
-        totalDur > crossfadeSec * 2 + 2 &&
-        remaining <= crossfadeSec + 3.5 &&
-        remaining > crossfadeSec &&
-        !crossfadingToIdRef.current
-      ) {
-        const nextSong = peekNextRef.current?.() ?? null;
-        const standby = getStandbyAudio();
-        if (
-          nextSong &&
-          standby &&
-          preloadedRef.current?.songId !== nextSong.id &&
-          preloadingSongIdRef.current !== nextSong.id
-        ) {
-          preloadingSongIdRef.current = nextSong.id;
-          void resolveSongPlaybackUrl(nextSong)
-            .then((resolvedNextUrl) => {
-              if (preloadingSongIdRef.current !== nextSong.id) return;
-              preloadingSongIdRef.current = null;
-              if (crossfadingToIdRef.current) return;
-              preloadedRef.current = { songId: nextSong.id, url: resolvedNextUrl };
-              applyAudioCorsPolicy(standby, resolvedNextUrl);
-              standby.src = resolvedNextUrl;
-              standby.preload = 'auto';
-              standby.load();
-            })
-            .catch(() => {
-              if (preloadingSongIdRef.current === nextSong.id) {
-                preloadingSongIdRef.current = null;
-              }
-            });
-        }
-      } else if (
-        crossfadeSec > 0 &&
-        totalDur > crossfadeSec * 2 + 2 &&
-        remaining <= crossfadeSec &&
-        remaining > 0.25 &&
-        !crossfadingToIdRef.current
-      ) {
-        const nextSong = peekNextRef.current?.() ?? null;
-        const standby = getStandbyAudio();
-        if (nextSong && standby) {
-          crossfadingToIdRef.current = nextSong.id;
-          const outgoing = audio;
+      if (win.mode === 'none') return;
+
+      const nextSong = peekNextRef.current?.() ?? null;
+      if (!nextSong) return;
+
+      if (win.mode === 'crossfade') {
+        if (win.shouldTriggerCrossfade && !crossfadeSessionRef.current) {
           const nextDeck: 'A' | 'B' = activeDeckRef.current === 'A' ? 'B' : 'A';
-          audioEffects.attach(standby);
-          applyDeckPlaybackParams(
-            standby,
-            effectiveVolume,
-            soundSettings.playbackSpeed,
-            soundSettings.preservePitch
-          );
-          if (preloadedRef.current?.songId !== nextSong.id) {
-            const nextUrl = getDesktopSourceCache().getCached(nextSong) || nextSong.fileUrl;
-            applyAudioCorsPolicy(standby, nextUrl);
-            standby.src = nextUrl;
-            standby.currentTime = 0;
-          }
-          audioEffects.setDeckGain(standby, 0.001, 0);
-          activeDeckRef.current = nextDeck;
-          skipNextLoadRef.current = nextSong.id;
-
-          const fadeDur = Math.max(0.4, Math.min(crossfadeSec, remaining));
-          standby
-            .play()
-            .then(() => {
-              audioEffects.setDeckGain(standby, 1, fadeDur);
-              audioEffects.setDeckGain(outgoing, 0, fadeDur);
-              crossfadeCleanupTimerRef.current = window.setTimeout(() => {
-                outgoing.pause();
-                outgoing.removeAttribute('src');
-                outgoing.load();
-                audioEffects.setDeckGain(outgoing, 1, 0);
-                crossfadingToIdRef.current = null;
-              }, fadeDur * 1000 + 80);
-              playNextRef.current();
-            })
-            .catch(() => {
-              activeDeckRef.current = nextDeck === 'A' ? 'B' : 'A';
-              skipNextLoadRef.current = null;
-              crossfadingToIdRef.current = null;
-              audioEffects.setDeckGain(standby, 1, 0);
-            });
+          void startCrossfadeTransition(audio, nextSong, nextDeck, win.effectiveCrossfade, totalDur);
+        } else if (win.shouldPreload && !crossfadeSessionRef.current) {
+          preloadNextSongIntoStandby(nextSong);
         }
-      } else if (
-        crossfadeSec === 0 &&
-        soundSettings.gaplessPlayback &&
-        totalDur > 5 &&
-        remaining <= 3.5 &&
-        remaining > 0.2
-      ) {
-        const nextSong = peekNextRef.current?.() ?? null;
-        const standby = getStandbyAudio();
-        if (
-          nextSong &&
-          standby &&
-          preloadedRef.current?.songId !== nextSong.id &&
-          preloadingSongIdRef.current !== nextSong.id
-        ) {
-          preloadingSongIdRef.current = nextSong.id;
-          void resolveSongPlaybackUrl(nextSong)
-            .then((resolvedNextUrl) => {
-              if (preloadingSongIdRef.current !== nextSong.id) return;
-              preloadingSongIdRef.current = null;
-              preloadedRef.current = { songId: nextSong.id, url: resolvedNextUrl };
-              applyAudioCorsPolicy(standby, resolvedNextUrl);
-              standby.src = resolvedNextUrl;
-              standby.preload = 'auto';
-              standby.load();
-            })
-            .catch(() => {
-              if (preloadingSongIdRef.current === nextSong.id) {
-                preloadingSongIdRef.current = null;
+      } else if (win.mode === 'gapless' && !crossfadeSessionRef.current) {
+        if (win.shouldPreload) {
+          preloadNextSongIntoStandby(nextSong);
+        }
+        if (win.shouldScheduleGapless && !gaplessTimerRef.current) {
+          const standby = getStandbyAudio();
+          if (standby && preloadedRef.current?.songId === nextSong.id && standby.readyState >= 2) {
+            const delayMs = Math.max(0, Math.round((win.wallRemaining - 0.025) * 1000));
+            gaplessTimerRef.current = window.setTimeout(() => {
+              gaplessTimerRef.current = null;
+              const liveAudio = getActiveAudio();
+              if (!liveAudio || liveAudio.paused) return;
+              const currentTarget = peekNextRef.current?.() ?? null;
+              if (currentTarget && currentTarget.id === nextSong.id) {
+                commitGaplessStandbyHandoff(nextSong);
               }
-            });
+            }, delayMs);
+          }
         }
       }
     }
@@ -766,14 +993,27 @@ export const PlayerBar = ({
         window.clearTimeout(pauseFadeTimerRef.current);
         pauseFadeTimerRef.current = null;
       }
+
+      // در صورت توقف حین Crossfade، دک خروجی قبلی را هم به‌نرمی متوقف و پاکسازی می‌کنیم
+      const hadOutgoingCrossfade = Boolean(crossfadeCleanupTimerRef.current || crossfadeSessionRef.current);
+      const standby = getStandbyAudio();
+      clearPendingTransitions();
+      if (hadOutgoingCrossfade && standby && standby !== audio && !standby.paused) {
+        audioEffects.setDeckGain(standby, 0, 0.04);
+        window.setTimeout(() => {
+          stopDeckCleanly(standby);
+        }, 50);
+      }
+
       if (audio.paused) {
         audioEffects.setDeckGain(audio, 0, 0);
         handlePlayState(false);
         onAfterPause?.();
         return;
       }
-      const fadeSec = soundSettings.fadeOnPlayPause ? 0.06 : 0.018;
-      const waitMs = soundSettings.fadeOnPlayPause ? 68 : 24;
+      const useFade = soundSettingsRef.current.fadeOnPlayPause;
+      const fadeSec = useFade ? 0.12 : 0.018;
+      const waitMs = useFade ? 132 : 24;
       const snapTime = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
       setCurrentTime(snapTime);
       audioEffects.setDeckGain(audio, 0, fadeSec);
@@ -781,37 +1021,38 @@ export const PlayerBar = ({
       pauseFadeTimerRef.current = window.setTimeout(() => {
         suppressNextPauseSyncRef.current = true;
         audio.pause();
-        // گین را در 0 نگه می‌داریم و به 1 برنمی‌گردانیم تا هیچ تیک صوتی در لحظه توقف رخ ندهد
+        // گین را در 0 نگه می‌داریم تا هیچ تیک صوتی در لحظه توقف رخ ندهد
         audioEffects.setDeckGain(audio, 0, 0);
         pauseFadeTimerRef.current = null;
         onAfterPause?.();
       }, waitMs);
     },
-    [handlePlayState, soundSettings.fadeOnPlayPause]
+    [clearPendingTransitions, getStandbyAudio, handlePlayState, stopDeckCleanly]
   );
 
   const togglePlay = useCallback(() => {
     const audio = getActiveAudio();
     if (!audio || !currentSong) return;
-    audioEffects.resumeContext();
+    void audioEffects.resumeContext();
 
     // اگر کاربر وسط انیمیشن توقف دوباره Play زد، بلافاصله رمپ توقف لغو و صدا بازگردانده شود
     if (pauseFadeTimerRef.current) {
       window.clearTimeout(pauseFadeTimerRef.current);
       pauseFadeTimerRef.current = null;
       suppressNextPauseSyncRef.current = false;
-      audioEffects.setDeckGain(audio, 1, soundSettings.fadeOnPlayPause ? 0.14 : 0.022);
+      audioEffects.setDeckGain(audio, 1, soundSettingsRef.current.fadeOnPlayPause ? 0.16 : 0.022);
       handlePlayState(true);
       return;
     }
 
     if (audio.paused) {
       suppressNextPauseSyncRef.current = false;
-      audioEffects.setDeckGain(audio, 0.001, 0);
+      const useFade = soundSettingsRef.current.fadeOnPlayPause;
+      audioEffects.setDeckGain(audio, 0.0001, 0);
       audio
         .play()
         .then(() => {
-          audioEffects.setDeckGain(audio, 1, soundSettings.fadeOnPlayPause ? 0.18 : 0.022);
+          audioEffects.setDeckGain(audio, 1, useFade ? 0.18 : 0.022, { startGain: 0.0001 });
           handlePlayState(true);
           if (playToken === 0) {
             onSongStartedRef.current?.(currentSong.id);
@@ -821,7 +1062,7 @@ export const PlayerBar = ({
     } else {
       fadeOutAndPauseDeck(audio);
     }
-  }, [currentSong, fadeOutAndPauseDeck, getActiveAudio, handlePlayState, playToken, soundSettings.fadeOnPlayPause]);
+  }, [currentSong, fadeOutAndPauseDeck, getActiveAudio, handlePlayState, playToken]);
 
   useEffect(() => {
     const handleExternalToggle = () => {
@@ -869,13 +1110,24 @@ export const PlayerBar = ({
     (newTime: number) => {
       const audio = getActiveAudio();
       if (!audio || !Number.isFinite(newTime)) return;
+      if (gaplessTimerRef.current) {
+        window.clearTimeout(gaplessTimerRef.current);
+        gaplessTimerRef.current = null;
+      }
+      if (crossfadeCleanupTimerRef.current) {
+        const standby = getStandbyAudio();
+        clearPendingTransitions();
+        if (standby && standby !== audio) {
+          stopDeckCleanly(standby);
+        }
+      }
       const maxDur = audio.duration || duration || 0;
       const clamped = Math.max(0, maxDur ? Math.min(maxDur, newTime) : newTime);
       audio.currentTime = clamped;
       setCurrentTime(clamped);
       syncMediaSessionPosition(maxDur, clamped, audio.playbackRate || 1);
     },
-    [duration, getActiveAudio]
+    [clearPendingTransitions, duration, getActiveAudio, getStandbyAudio, stopDeckCleanly]
   );
 
   const handleSeekRef = useRef(handleSeek);
@@ -913,6 +1165,8 @@ export const PlayerBar = ({
     }
   }, [volume, handleDirectVolumeChange]);
 
+  const handleTogglePopupViewRef = useRef<(forceOpen?: boolean) => Promise<void> | void>(() => {});
+
   // کلیدهای میانبر دسکتاپ ویندوز
   useKeyboardShortcuts({
     onTogglePlay: togglePlay,
@@ -948,38 +1202,254 @@ export const PlayerBar = ({
       if (currentSong) {
         setIsNowPlayingOpen((prev) => {
           if (prev) setShowFsQueue(false);
-          else setIsPopupOpen(false);
+          else {
+            setIsPopupOpen(false);
+            setIsNativeMiniPlayerOpen(false);
+            void window.desktopRuntime?.closeMiniPlayerWindow?.();
+          }
           return !prev;
         });
       }
     },
     onTogglePopupView: () => {
       if (!currentSong) return;
-      setIsPopupOpen((prev) => {
-        const next = !prev;
-        if (next) {
-          setIsNowPlayingOpen(false);
-          setShowFsQueue(false);
-        }
-        return next;
-      });
+      void handleTogglePopupViewRef.current();
     },
     onOpenSearch: () => window.dispatchEvent(new CustomEvent('app:open-search')),
     onOpenSettings: () => onOpenSettings?.(),
     onSelectTabIndex: (idx) => onSelectTabIndex?.(idx),
   }, playbackPrefs.seekStepSeconds);
 
+  const togglePlayRef = useRef(togglePlay);
+  useEffect(() => {
+    togglePlayRef.current = togglePlay;
+  }, [togglePlay]);
+
+  useEffect(() => {
+    window.desktopRuntime?.syncTaskbarPlaybackState?.(Boolean(currentSong), isPlaying);
+  }, [currentSong, isPlaying]);
+
+  useEffect(() => {
+    return window.desktopRuntime?.onTaskbarMediaAction?.((action) => {
+      if (action === 'prev') playPrevRef.current();
+      else if (action === 'next') playNextRef.current();
+      else if (action === 'toggle') togglePlayRef.current();
+    });
+  }, []);
+
+  const buildMiniPlayerState = useCallback((): DesktopMiniPlayerState => {
+    const live = getLivePlaybackTime();
+    const isRtlTheme = theme?.direction === 'rtl' || t?.direction === 'rtl';
+    return {
+      song: currentSong
+        ? {
+            id: currentSong.id,
+            name: currentSong.name,
+            artist: currentSong.artist,
+            cover: currentSong.cover || '',
+            isFavorite: Boolean(currentSong.isFavorite),
+          }
+        : null,
+      isPlaying,
+      currentTime: live ? live.currentTime : currentTimeRef.current,
+      duration: live && live.duration > 0 ? live.duration : duration || currentSong?.duration || 0,
+      volume: effectiveVolume,
+      maxVolFactor,
+      isShuffle,
+      repeatMode,
+      theme: {
+        isDark: Boolean(theme?.isDark ?? true),
+        direction: isRtlTheme ? 'rtl' : 'ltr',
+        primaryColor: theme?.colors?.primary || '#0a84ff',
+        textPrimary: theme?.colors?.textPrimary || (theme?.isDark ? '#ffffff' : '#18181b'),
+        textSecondary:
+          theme?.colors?.textSecondary ||
+          (theme?.isDark ? 'rgba(255,255,255,0.68)' : 'rgba(24,24,27,0.65)'),
+        barBackground:
+          theme?.glass?.bar?.background ||
+          (theme?.isDark ? 'rgba(22, 23, 28, 0.9)' : 'rgba(255, 255, 255, 0.92)'),
+        borderColor: theme?.colors?.border || 'rgba(255,255,255,0.16)',
+        fontFamily: theme?.fonts?.main || "'Vazirmatn', 'Segoe UI', sans-serif",
+      },
+      labels: {
+        popupView: t?.popupView || 'Pop-up View',
+        play: t?.play || 'Play',
+        pause: t?.pause || 'Pause',
+        next: t?.next || 'Next',
+        previous: t?.previous || 'Previous',
+        shuffleOn: t?.shuffleOn || 'Shuffle On',
+        shuffleOff: t?.shuffleOff || 'Shuffle Off',
+        repeatOff: t?.repeatOff || 'Repeat Off',
+        repeatAll: t?.repeatAll || 'Repeat All',
+        repeatOne: t?.repeatOne || 'Repeat One',
+        addToFavorites: t?.addToFavorites || 'Add to Favourites',
+        removeFromFavorites: t?.removeFromFavorites || 'Remove from Favourites',
+        mute: t?.mute || 'Mute',
+        unmute: t?.unmute || 'Unmute',
+        maxVolume: t?.maxVolume || 'Max Volume',
+        compactMode: t?.compactPopupMode || 'Compact Mode',
+        expandPopup: t?.expandPopupCard || 'Expand Pop-up',
+        returnToApp: t?.returnToApp || 'Return to App',
+        close: t?.close || 'Close',
+        noSongSelected: t?.noSongSelected || 'No song selected',
+      },
+    };
+  }, [
+    currentSong,
+    duration,
+    effectiveVolume,
+    getLivePlaybackTime,
+    isPlaying,
+    isShuffle,
+    maxVolFactor,
+    repeatMode,
+    t,
+    theme,
+  ]);
+
+  const buildMiniPlayerStateRef = useRef(buildMiniPlayerState);
+  const toggleRepeatRef = useRef(toggleRepeat);
+  const handleDirectVolumeChangeRef = useRef(handleDirectVolumeChange);
+  const handleToggleMuteRef = useRef(handleToggleMute);
+  const setIsShuffleRef = useRef(setIsShuffle);
+  const isShuffleRef = useRef(isShuffle);
+  useEffect(() => {
+    buildMiniPlayerStateRef.current = buildMiniPlayerState;
+    toggleRepeatRef.current = toggleRepeat;
+    handleDirectVolumeChangeRef.current = handleDirectVolumeChange;
+    handleToggleMuteRef.current = handleToggleMute;
+    setIsShuffleRef.current = setIsShuffle;
+    isShuffleRef.current = isShuffle;
+  });
+
+  const handleTogglePopupView = useCallback(
+    async (forceOpen?: boolean) => {
+      const targetOpen =
+        typeof forceOpen === 'boolean' ? forceOpen : !(isPopupOpen || isNativeMiniPlayerOpen);
+      if (!targetOpen) {
+        setIsPopupOpen(false);
+        setIsNativeMiniPlayerOpen(false);
+        await window.desktopRuntime?.closeMiniPlayerWindow?.();
+        return;
+      }
+      if (!currentSongRef.current) return;
+      setIsNowPlayingOpen(false);
+      setShowFsQueue(false);
+
+      if (window.desktopRuntime?.openMiniPlayerWindow) {
+        const opened = await window.desktopRuntime.openMiniPlayerWindow();
+        if (opened) {
+          setIsPopupOpen(false);
+          setIsNativeMiniPlayerOpen(true);
+          window.desktopRuntime.emitMiniPlayerState?.(buildMiniPlayerStateRef.current());
+          return;
+        }
+      }
+
+      setIsNativeMiniPlayerOpen(false);
+      setIsPopupOpen(true);
+    },
+    [isNativeMiniPlayerOpen, isPopupOpen]
+  );
+
+  useEffect(() => {
+    handleTogglePopupViewRef.current = handleTogglePopupView;
+  }, [handleTogglePopupView]);
+
+  useEffect(() => {
+    if (!isNativeMiniPlayerOpen) return;
+    window.desktopRuntime?.emitMiniPlayerState?.(buildMiniPlayerState());
+  }, [isNativeMiniPlayerOpen, buildMiniPlayerState]);
+
+  useEffect(() => {
+    if (!isNativeMiniPlayerOpen || !isPlaying) return;
+    const pushTick = () => {
+      const live = getLivePlaybackTime();
+      window.desktopRuntime?.emitMiniPlayerTick?.({
+        currentTime: live ? live.currentTime : currentTimeRef.current,
+        duration: live && live.duration > 0 ? live.duration : songDurationRef.current || 0,
+        isPlaying: true,
+      });
+    };
+    pushTick();
+    const timer = window.setInterval(pushTick, 400);
+    return () => window.clearInterval(timer);
+  }, [getLivePlaybackTime, isNativeMiniPlayerOpen, isPlaying]);
+
+  useEffect(() => {
+    const unlistenAction = window.desktopRuntime?.onMiniPlayerAction?.((action) => {
+      switch (action.type) {
+        case 'request-state':
+          window.desktopRuntime?.emitMiniPlayerState?.(buildMiniPlayerStateRef.current());
+          break;
+        case 'prev':
+          playPrevRef.current();
+          break;
+        case 'toggle':
+          togglePlayRef.current();
+          break;
+        case 'next':
+          playNextRef.current();
+          break;
+        case 'seek':
+          handleSeekRef.current(action.time);
+          break;
+        case 'volume':
+          handleDirectVolumeChangeRef.current(action.volume);
+          break;
+        case 'toggle-mute':
+          handleToggleMuteRef.current();
+          break;
+        case 'toggle-shuffle':
+          setIsShuffleRef.current(!isShuffleRef.current);
+          break;
+        case 'toggle-repeat':
+          toggleRepeatRef.current();
+          break;
+        case 'toggle-favorite':
+          if (currentSongRef.current) {
+            onToggleFavoriteRef.current?.(currentSongRef.current.id);
+          }
+          break;
+        case 'expand-main':
+          setIsNativeMiniPlayerOpen(false);
+          setIsPopupOpen(false);
+          void window.desktopRuntime?.closeMiniPlayerWindow?.();
+          void window.desktopRuntime?.focusMainWindow?.();
+          if (currentSongRef.current) {
+            setIsNowPlayingOpen(true);
+          }
+          break;
+        case 'close':
+          setIsNativeMiniPlayerOpen(false);
+          setIsPopupOpen(false);
+          void window.desktopRuntime?.closeMiniPlayerWindow?.();
+          break;
+      }
+    });
+
+    const unlistenClosed = window.desktopRuntime?.onMiniPlayerClosed?.(() => {
+      setIsNativeMiniPlayerOpen(false);
+    });
+
+    return () => {
+      unlistenAction?.();
+      unlistenClosed?.();
+    };
+  }, []);
+
   useEffect(() => {
     syncMediaSession(currentSong, isPlaying, {
       onPlay: () => {
         const audio = getActiveAudio();
         if (!audio) return;
-        audioEffects.resumeContext();
-        audioEffects.setDeckGain(audio, 0.001, 0);
+        void audioEffects.resumeContext();
+        const useFade = soundSettingsRef.current.fadeOnPlayPause;
+        audioEffects.setDeckGain(audio, 0.0001, 0);
         audio
           .play()
           .then(() => {
-            audioEffects.setDeckGain(audio, 1, soundSettings.fadeOnPlayPause ? 0.18 : 0.022);
+            audioEffects.setDeckGain(audio, 1, useFade ? 0.18 : 0.022, { startGain: 0.0001 });
             handlePlayState(true);
           })
           .catch(console.error);
@@ -996,8 +1466,32 @@ export const PlayerBar = ({
       onSeek: (time) => {
         handleSeekRef.current(time);
       },
+      onSeekBy: (delta) => {
+        const audio = getActiveAudio();
+        if (!audio || !currentSong) return;
+        handleSeekRef.current(audio.currentTime + delta);
+      },
     });
-  }, [currentSong, isPlaying, fadeOutAndPauseDeck, getActiveAudio, handlePlayState, soundSettings.fadeOnPlayPause]);
+    if (currentSong) {
+      const audio = getActiveAudio();
+      const liveDur =
+        audio && Number.isFinite(audio.duration) && audio.duration > 0
+          ? audio.duration
+          : duration || currentSong.duration || 0;
+      const livePos = audio && Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+      if (liveDur > 0) {
+        syncMediaSessionPosition(liveDur, livePos, audio?.playbackRate || 1);
+      }
+    }
+  }, [
+    currentSong,
+    duration,
+    isPlaying,
+    fadeOutAndPauseDeck,
+    getActiveAudio,
+    handlePlayState,
+    soundSettings.fadeOnPlayPause,
+  ]);
 
   const handleDurationSync = (deck: 'A' | 'B') => {
     if (deck !== activeDeckRef.current) return;
@@ -1010,6 +1504,10 @@ export const PlayerBar = ({
 
   const handleSongEnd = (deck: 'A' | 'B') => {
     if (deck !== activeDeckRef.current) return;
+    if (gaplessTimerRef.current) {
+      window.clearTimeout(gaplessTimerRef.current);
+      gaplessTimerRef.current = null;
+    }
     if (currentSong && !countedRef.current) {
       countedRef.current = true;
       onSongPlayed(currentSong.id);
@@ -1039,44 +1537,11 @@ export const PlayerBar = ({
 
     // پخش بدون وقفه (Gapless) در صورت آماده بودن دک دوم
     if (
-      soundSettings.gaplessPlayback &&
-      soundSettings.crossfadeSeconds === 0
+      soundSettingsRef.current.gaplessPlayback &&
+      soundSettingsRef.current.crossfadeSeconds === 0
     ) {
       const nextSong = peekNextRef.current?.() ?? null;
-      const standby = getStandbyAudio();
-      const outgoing = getActiveAudio();
-      if (
-        nextSong &&
-        standby &&
-        preloadedRef.current?.songId === nextSong.id &&
-        standby.readyState >= 2
-      ) {
-        const nextDeck: 'A' | 'B' = activeDeckRef.current === 'A' ? 'B' : 'A';
-        audioEffects.attach(standby);
-        applyDeckPlaybackParams(
-          standby,
-          effectiveVolume,
-          soundSettings.playbackSpeed,
-          soundSettings.preservePitch
-        );
-        audioEffects.setDeckGain(standby, 1, 0);
-        activeDeckRef.current = nextDeck;
-        skipNextLoadRef.current = nextSong.id;
-        standby
-          .play()
-          .then(() => {
-            if (outgoing) {
-              outgoing.pause();
-              outgoing.removeAttribute('src');
-              outgoing.load();
-            }
-            playNextRef.current();
-          })
-          .catch(() => {
-            activeDeckRef.current = nextDeck === 'A' ? 'B' : 'A';
-            skipNextLoadRef.current = null;
-            if (!playNextRef.current()) handlePlayState(false);
-          });
+      if (nextSong && commitGaplessStandbyHandoff(nextSong)) {
         return;
       }
     }
@@ -1195,6 +1660,7 @@ export const PlayerBar = ({
         onRemoveFromQueue={removeFromQueue}
         onRemoveSelectedFromQueue={removeFromQueueIndices}
         onPlayNextInQueue={onPlayNextInQueue}
+        onPlayNextQueueIndices={onPlayNextQueueIndices}
         onReorderQueue={reorderQueue}
         onClearQueue={() => onClearQueue?.()}
         onShuffleQueue={() => onShuffleQueue?.()}
@@ -1211,6 +1677,7 @@ export const PlayerBar = ({
         ref={barContainerRef}
         style={{
           boxSizing: 'border-box',
+          pointerEvents: 'auto',
           height: isNarrowMobile ? '60px' : isMobile ? '66px' : isCompactDesktop || isShortWindow ? '80px' : '92px',
           width: isDocked ? '100%' : isMobile ? 'calc(100% - 20px)' : '92%',
           maxWidth: isDocked ? '100%' : isNarrowMobile ? '460px' : isMobile ? '640px' : '1040px',
@@ -1565,9 +2032,7 @@ export const PlayerBar = ({
               className="pb-btn"
               onClick={(e) => {
                 e.stopPropagation();
-                setIsNowPlayingOpen(false);
-                setShowFsQueue(false);
-                setIsPopupOpen((prev) => !prev);
+                void handleTogglePopupView();
               }}
               title={`${t.popupView || 'Pop-up View'} (Shift+P)`}
               style={{
@@ -1575,7 +2040,7 @@ export const PlayerBar = ({
                 width: '32px',
                 height: '32px',
                 borderRadius: '50%',
-                color: isPopupOpen ? iconActiveColor : iconInactiveColor,
+                color: isPopupOpen || isNativeMiniPlayerOpen ? iconActiveColor : iconInactiveColor,
                 flexShrink: 0,
               }}
             >
@@ -1886,9 +2351,7 @@ export const PlayerBar = ({
               type="button"
               className="pb-btn"
               onClick={() => {
-                setIsNowPlayingOpen(false);
-                setShowFsQueue(false);
-                setIsPopupOpen((prev) => !prev);
+                void handleTogglePopupView();
               }}
               title={`${t.popupView || 'Pop-up View'} (Shift+P)`}
               style={{
@@ -1896,7 +2359,7 @@ export const PlayerBar = ({
                 width: '30px',
                 height: '30px',
                 borderRadius: '50%',
-                color: isPopupOpen ? iconActiveColor : iconInactiveColor,
+                color: isPopupOpen || isNativeMiniPlayerOpen ? iconActiveColor : iconInactiveColor,
                 flexShrink: 0,
               }}
             >
@@ -1938,7 +2401,19 @@ export const PlayerBar = ({
         onEnded={() => handleSongEnd('A')}
         onPlay={() => {
           if (activeDeckRef.current !== 'A') return;
-          audioEffects.resumeContext();
+          void audioEffects.resumeContext();
+          if (
+            audioRefA.current &&
+            !pauseFadeTimerRef.current &&
+            crossfadeSessionRef.current?.toSongId !== currentSongRef.current?.id &&
+            audioEffects.getDeckGainValue(audioRefA.current) < 0.05
+          ) {
+            audioEffects.setDeckGain(
+              audioRefA.current,
+              1,
+              soundSettingsRef.current.fadeOnPlayPause ? 0.16 : 0.02
+            );
+          }
           handlePlayState(true);
         }}
         onPlaying={() => {
@@ -1966,7 +2441,19 @@ export const PlayerBar = ({
         onEnded={() => handleSongEnd('B')}
         onPlay={() => {
           if (activeDeckRef.current !== 'B') return;
-          audioEffects.resumeContext();
+          void audioEffects.resumeContext();
+          if (
+            audioRefB.current &&
+            !pauseFadeTimerRef.current &&
+            crossfadeSessionRef.current?.toSongId !== currentSongRef.current?.id &&
+            audioEffects.getDeckGainValue(audioRefB.current) < 0.05
+          ) {
+            audioEffects.setDeckGain(
+              audioRefB.current,
+              1,
+              soundSettingsRef.current.fadeOnPlayPause ? 0.16 : 0.02
+            );
+          }
           handlePlayState(true);
         }}
         onPlaying={() => {
@@ -2014,6 +2501,7 @@ export const PlayerBar = ({
         removeFromQueue={removeFromQueue}
         removeFromQueueIndices={removeFromQueueIndices}
         onPlayNextInQueue={onPlayNextInQueue}
+        onPlayNextQueueIndices={onPlayNextQueueIndices}
         isQueueOpen={showFsQueue}
         onToggleQueue={() => setShowFsQueue((prev) => !prev)}
         onCloseQueue={() => setShowFsQueue(false)}
@@ -2030,9 +2518,7 @@ export const PlayerBar = ({
         onDeleteSong={onDeleteSong}
         onOpenSettings={onOpenSettings}
         onOpenPopupView={() => {
-          setIsNowPlayingOpen(false);
-          setShowFsQueue(false);
-          setIsPopupOpen(true);
+          void handleTogglePopupView(true);
         }}
         confirmBeforeDelete={playbackPrefs.confirmBeforeDelete}
         liveVisualizer={soundSettings.liveVisualizer}
@@ -2043,7 +2529,7 @@ export const PlayerBar = ({
       />
 
       <PopupPlayerView
-        isOpen={isPopupOpen}
+        isOpen={isPopupOpen && !isNativeMiniPlayerOpen}
         onClose={() => setIsPopupOpen(false)}
         onExpandFullScreen={() => {
           setIsPopupOpen(false);

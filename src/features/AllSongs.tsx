@@ -834,9 +834,32 @@ export const AllSongs = ({
         </div>
       )}
 
-      {/* نوار ابزار جداگانه فقط در حالت اصلی «همه آهنگ‌ها» یا هنگام فعال بودن انتخاب چندتایی */}
+      {/* نوار ابزار جداگانه؛ در حالت انتخاب چندتایی به‌صورت Sticky بالای صفحه می‌ماند تا در اسکرول طولانی هم در دسترس باشد */}
       {(!title || isSelectMode) && (
-      <div style={styles.headerActions}>
+      <div
+        style={
+          isSelectMode
+            ? {
+                ...styles.headerActions,
+                position: 'sticky',
+                top: 'clamp(8px, 1.4vw, 14px)',
+                zIndex: 60,
+                padding: isMobile ? '8px 10px' : '10px 14px',
+                borderRadius: theme.radius?.lg || '16px',
+                backgroundColor: withAlpha(
+                  theme.colors.surfaceSolid || (theme.isDark ? '#18181c' : '#ffffff'),
+                  theme.isDark ? 0.86 : 0.92
+                ),
+                backdropFilter: 'blur(22px) saturate(180%)',
+                WebkitBackdropFilter: 'blur(22px) saturate(180%)',
+                border: `1px solid ${withAlpha(theme.colors.primary, 0.3)}`,
+                boxShadow: theme.isDark
+                  ? '0 10px 28px rgba(0, 0, 0, 0.45)'
+                  : '0 8px 24px rgba(15, 23, 42, 0.12)',
+              }
+            : styles.headerActions
+        }
+      >
         <div
           style={{
             marginInlineEnd: 'auto',
@@ -1656,7 +1679,7 @@ const styles = {
     width: '100%',
     boxSizing: 'border-box' as const,
     padding:
-      'clamp(10px, 2vw, 24px) clamp(12px, 3vw, 36px) 108px',
+      'clamp(10px, 2vw, 24px) clamp(12px, 3vw, 36px) 124px',
     overflowX: 'clip' as const,
   },
   headerActions: {

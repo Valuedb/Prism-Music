@@ -10,6 +10,7 @@ import {
   computeRemovalResumeAnchor,
   insertPlayNext,
   moveSongAfterCurrentInQueue,
+  moveSongsAfterCurrentInQueue,
   resolveNextQueueStep,
   resolvePrevQueueStep,
   serializeQueueSnapshot,
@@ -601,6 +602,41 @@ export const usePlayer = (songs: readonly Song[]) => {
     [commitQueue]
   );
 
+  /** جابه‌جایی هم‌زمان چند آهنگ انتخاب‌شده در صف به جایگاه بلافاصله پس از آهنگ جاری */
+  const playNextQueueIndices = useCallback(
+    (indices: number[]) => {
+      if (indices.length === 0) return;
+      prepickedNextRef.current = null;
+      const prev = queueRef.current;
+      const curIdx = currentIndexRef.current;
+      const anchor = pendingResumeAnchorRef.current;
+      const res = moveSongsAfterCurrentInQueue(
+        prev,
+        indices,
+        currentSongRef.current?.id ?? null,
+        curIdx,
+        anchor ?? -1
+      );
+      if (res.movedIds.length === 0 || res.targetStartIndex < 0) return;
+
+      const movedSet = new Set(indices);
+      const updatedPriority = priorityIndicesRef.current
+        .filter((i) => !movedSet.has(i))
+        .map((i) => res.oldToNewIndex.get(i) ?? -1)
+        .filter((i) => i >= 0);
+
+      if (res.currentIndex === -1 && anchor !== null) {
+        pendingResumeAnchorRef.current = res.targetStartIndex;
+      } else {
+        pendingResumeAnchorRef.current = null;
+      }
+
+      priorityIndicesRef.current = [...res.targetIndices, ...updatedPriority];
+      commitQueue(res.queue, res.currentIndex);
+    },
+    [commitQueue]
+  );
+
   /** جابه‌جایی یک آهنگ یک پله به بالا یا پایین */
   const moveQueueItem = useCallback(
     (fromIndex: number, toIndex: number) => {
@@ -712,6 +748,7 @@ export const usePlayer = (songs: readonly Song[]) => {
     clearQueue,
     shuffleQueue,
     playNextInQueue,
+    playNextQueueIndices,
     moveQueueItem,
     syncSong,
     removeSong,

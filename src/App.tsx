@@ -168,9 +168,12 @@ function App() {
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const dragCounterRef = useRef(0);
 
-  // تشخیص حالت تیره/روشن سیستم و عرض پنجره برای تطبیق نوار کناری
+  // تشخیص حالت تیره/روشن سیستم و ابعاد پنجره برای تطبیق نوار کناری و نوار پخش
   const [viewportWidth, setViewportWidth] = useState<number>(() =>
     typeof window !== 'undefined' ? window.innerWidth : 1280
+  );
+  const [viewportHeight, setViewportHeight] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerHeight : 800
   );
   const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() => {
     if (typeof window !== 'undefined' && window.matchMedia) {
@@ -180,7 +183,10 @@ function App() {
   });
 
   useEffect(() => {
-    const onResize = () => setViewportWidth(window.innerWidth);
+    const onResize = () => {
+      setViewportWidth(window.innerWidth);
+      setViewportHeight(window.innerHeight);
+    };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
@@ -2436,6 +2442,14 @@ function App() {
         const sidebarWidth = sidebarCollapsed ? 64 : expandedSidebarWidth;
         const showDesktopSidebar = navLayout === 'sidebar' && isDesktopViewport;
         const isDockedPlayer = (displaySettings.playerBarStyle ?? 'floating') === 'docked';
+        const dockedPlayerHeight =
+          viewportWidth < 480
+            ? 60
+            : viewportWidth < 768
+            ? 66
+            : viewportWidth < 960 || viewportHeight < 680
+            ? 80
+            : 92;
 
         return (
           <>
@@ -2534,7 +2548,7 @@ function App() {
                       top: 0,
                       left: 0,
                       right: 0,
-                      bottom: 0,
+                      bottom: isDockedPlayer ? `${dockedPlayerHeight}px` : 0,
                       overflowY: 'auto',
                       overscrollBehavior: 'contain',
                       scrollbarGutter: 'stable',
@@ -2567,6 +2581,7 @@ function App() {
                 right: 0,
                 zIndex: 120,
                 direction: 'ltr',
+                pointerEvents: 'none',
               }}
             >
         <PlayerBar
@@ -2576,6 +2591,7 @@ function App() {
           removeFromQueue={player.removeFromQueueAt}
           removeFromQueueIndices={player.removeFromQueueIndices}
           onPlayNextInQueue={player.playNextInQueue}
+          onPlayNextQueueIndices={player.playNextQueueIndices}
           playNext={player.playNext}
           playPrev={player.playPrev}
           reorderQueue={player.reorderQueue}

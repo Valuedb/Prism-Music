@@ -1,6 +1,14 @@
-import type { DesktopPickedFile, DesktopFolderScanResult, WriteSongTagsPayload, WriteSongTagsResult } from '../types';
-import { isIgnoredFolderName } from './smartLibraryScanner';
-import { rewriteAudioFileTags } from './audioTagWriter';
+import type {
+  DesktopFolderScanResult,
+  DesktopMiniPlayerAction,
+  DesktopMiniPlayerState,
+  DesktopMiniPlayerTick,
+  DesktopPickedFile,
+  WriteSongTagsPayload,
+  WriteSongTagsResult,
+} from '../types/index.ts';
+import { isIgnoredFolderName } from './smartLibraryScanner.ts';
+import { rewriteAudioFileTags } from './audioTagWriter.ts';
 
 interface TauriFileFilter {
   name: string;
@@ -80,6 +88,10 @@ interface TauriGlobal {
 
 interface TauriInternals {
   convertFileSrc?: (filePath: string, protocol?: string) => string;
+  transformCallback?: (callback: (response: unknown) => void, once?: boolean) => number;
+  metadata?: {
+    currentWindow?: { label?: string };
+  };
   invoke?: <T = unknown>(
     cmd: string,
     args?: Record<string, unknown> | Uint8Array | ArrayBuffer,
@@ -98,6 +110,10 @@ interface TauriGlobalWithInvoke extends TauriGlobal {
   };
   invoke?: TauriInternals['invoke'];
 }
+
+export const isMiniPlayerMode = (): boolean =>
+  typeof window !== 'undefined' &&
+  new URLSearchParams(window.location.search).get('mode') === 'mini-player';
 
 const AUDIO_EXTENSIONS = new Set([
   'mp3',
@@ -283,7 +299,16 @@ export const startDesktopWindowDragging = async (): Promise<void> => {
       await win.startDragging();
       return;
     }
-    await getTauriInvoke()?.('plugin:window|start_dragging', { label: 'main' });
+    const invoke = getTauriInvoke();
+    if (invoke) {
+      try {
+        await invoke('start_current_window_dragging');
+        return;
+      } catch {
+        const label = getTauriInternals()?.metadata?.currentWindow?.label || 'main';
+        await invoke('plugin:window|start_dragging', { label });
+      }
+    }
   } catch {
     // ignore
   }
@@ -337,12 +362,72 @@ const isAudioPath = (filePath: string): boolean => {
   return AUDIO_EXTENSIONS.has(ext);
 };
 
+export const extractOpenedAudioFiles = (rawPaths: readonly string[]): DesktopPickedFile[] =>
+  rawPaths
+    .filter((p) => typeof p === 'string' && !p.startsWith('-') && isAudioPath(p))
+    .map((p) => ({
+      path: p,
+      name: extractFileName(p),
+    }));
+
 const toUint8Array = (raw: unknown): Uint8Array | null => {
   if (!raw) return null;
   if (raw instanceof Uint8Array) return raw;
   if (raw instanceof ArrayBuffer) return new Uint8Array(raw);
   if (Array.isArray(raw)) return new Uint8Array(raw);
   return null;
+};
+
+/**
+ * اشتراک در رویدادهای Tauri (هم از طریق window.__TAURI__.event و هم مستقیم از طریق __TAURI_INTERNALS__ وقتی withGlobalTauri خاموش است)
+ */
+const subscribeTauriEvent = <T = unknown>(
+  eventName: string,
+  handler: (payload: T) => void
+): (() => void) => {
+  const tauri = getTauriGlobal();
+  const invoke = getTauriInvoke();
+  const internals = getTauriInternals();
+  let active = true;
+  let cleanup: (() => void) | null = null;
+
+  if (tauri?.event?.listen) {
+    void tauri.event
+      .listen(eventName, (event) => {
+        if (active) handler(event.payload as T);
+      })
+      .then((unlisten) => {
+        if (active) cleanup = unlisten;
+        else unlisten();
+      })
+      .catch(() => {});
+  } else if (invoke && typeof internals?.transformCallback === 'function') {
+    const callbackId = internals.transformCallback((rawEvent) => {
+      if (!active) return;
+      const evt = rawEvent as { payload?: T } | undefined;
+      if (evt && 'payload' in evt) {
+        handler(evt.payload as T);
+      }
+    }, false);
+    void invoke<number>('plugin:event|listen', {
+      event: eventName,
+      target: { kind: 'Any' },
+      handler: callbackId,
+    })
+      .then((eventId) => {
+        const unlistenFn = () => {
+          void invoke('plugin:event|unlisten', { event: eventName, eventId }).catch(() => {});
+        };
+        if (active) cleanup = unlistenFn;
+        else unlistenFn();
+      })
+      .catch(() => {});
+  }
+
+  return () => {
+    active = false;
+    cleanup?.();
+  };
 };
 
 /**
@@ -779,39 +864,120 @@ export const initTauriDesktopBridge = (): void => {
       }
       return null;
     },
+    consumePendingOpenFiles: async () => {
+      if (!invoke) return [];
+      try {
+        const raw = await invoke<unknown>('consume_pending_open_files');
+        if (!Array.isArray(raw)) return [];
+        return extractOpenedAudioFiles(raw.filter((item): item is string => typeof item === 'string'));
+      } catch {
+        return [];
+      }
+    },
     onOpenFiles: (callback) => {
-      const listen = tauri?.event?.listen;
-      if (!listen) return () => {};
-      let active = true;
-      const unlistenPromises = [
-        listen('tauri://drag-drop', (event) => {
-          if (!active) return;
-          const payload = event.payload as { paths?: unknown } | unknown;
+      const unlistenOpen = subscribeTauriEvent<unknown>('open-files', (payload) => {
+        const rawPaths = Array.isArray(payload) ? payload : [];
+        const picked = extractOpenedAudioFiles(
+          rawPaths.filter((item): item is string => typeof item === 'string')
+        );
+        if (picked.length > 0) callback(picked);
+      });
+      const unlistenDragDrop = subscribeTauriEvent<{ paths?: unknown } | unknown>(
+        'tauri://drag-drop',
+        (payload) => {
           const rawPaths =
             payload && typeof payload === 'object' && 'paths' in payload && Array.isArray(payload.paths)
               ? payload.paths
               : [];
-          const picked = rawPaths
-            .filter((p): p is string => typeof p === 'string' && isAudioPath(p))
-            .map((p) => ({ path: p, name: extractFileName(p) }));
+          const picked = extractOpenedAudioFiles(
+            rawPaths.filter((p): p is string => typeof p === 'string')
+          );
           if (picked.length > 0) callback(picked);
-        }),
-        listen('tauri://file-drop', (event) => {
-          if (!active) return;
-          const rawPaths = Array.isArray(event.payload) ? event.payload : [];
-          const picked = rawPaths
-            .filter((p): p is string => typeof p === 'string' && isAudioPath(p))
-            .map((p) => ({ path: p, name: extractFileName(p) }));
-          if (picked.length > 0) callback(picked);
-        }),
-      ];
+        }
+      );
+      const unlistenFileDrop = subscribeTauriEvent<unknown>('tauri://file-drop', (payload) => {
+        const rawPaths = Array.isArray(payload) ? payload : [];
+        const picked = extractOpenedAudioFiles(
+          rawPaths.filter((p): p is string => typeof p === 'string')
+        );
+        if (picked.length > 0) callback(picked);
+      });
       return () => {
-        active = false;
-        unlistenPromises.forEach((p) => {
-          void p.then((unlisten) => unlisten()).catch(() => {});
-        });
+        unlistenOpen();
+        unlistenDragDrop();
+        unlistenFileDrop();
       };
     },
+    syncTaskbarPlaybackState: (hasSong: boolean, isPlaying: boolean) => {
+      if (!invoke) return;
+      void invoke('set_taskbar_playback_state', { hasSong, isPlaying }).catch(() => {});
+    },
+    onTaskbarMediaAction: (callback) =>
+      subscribeTauriEvent<unknown>('taskbar-media-action', (action) => {
+        if (action === 'prev' || action === 'toggle' || action === 'next') {
+          callback(action);
+        }
+      }),
+    openMiniPlayerWindow: async () => {
+      if (!invoke) return false;
+      try {
+        return Boolean(await invoke<boolean>('open_desktop_popup'));
+      } catch {
+        return false;
+      }
+    },
+    closeMiniPlayerWindow: async () => {
+      if (!invoke) return;
+      try {
+        await invoke('close_desktop_popup');
+      } catch {
+        // ignore if command unavailable
+      }
+    },
+    resizeMiniPlayerWindow: async (width: number, height: number) => {
+      if (!invoke) return;
+      try {
+        await invoke('resize_desktop_popup', { width, height });
+      } catch {
+        // ignore
+      }
+    },
+    focusMainWindow: async () => {
+      if (!invoke) return;
+      try {
+        await invoke('focus_main_window');
+      } catch {
+        // ignore
+      }
+    },
+    emitMiniPlayerState: (state: DesktopMiniPlayerState) => {
+      if (!invoke) return;
+      void invoke('relay_mini_player_state', { state }).catch(() => {});
+    },
+    emitMiniPlayerTick: (tick: DesktopMiniPlayerTick) => {
+      if (!invoke) return;
+      void invoke('relay_mini_player_tick', { tick }).catch(() => {});
+    },
+    emitMiniPlayerAction: (action: DesktopMiniPlayerAction) => {
+      if (!invoke) return;
+      void invoke('relay_mini_player_action', { action }).catch(() => {});
+    },
+    onMiniPlayerState: (callback) =>
+      subscribeTauriEvent<DesktopMiniPlayerState>('mini-player-state', (payload) => {
+        if (payload && typeof payload === 'object') callback(payload);
+      }),
+    onMiniPlayerTick: (callback) =>
+      subscribeTauriEvent<DesktopMiniPlayerTick>('mini-player-tick', (payload) => {
+        if (payload && typeof payload === 'object') callback(payload);
+      }),
+    onMiniPlayerAction: (callback) =>
+      subscribeTauriEvent<DesktopMiniPlayerAction>('mini-player-action', (payload) => {
+        if (payload && typeof payload === 'object' && 'type' in payload) callback(payload);
+      }),
+    onMiniPlayerClosed: (callback) =>
+      subscribeTauriEvent<unknown>('mini-player-closed', () => {
+        callback();
+      }),
   };
 };
 

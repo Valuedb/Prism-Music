@@ -86,6 +86,7 @@ interface FullScreenPlayerProps {
   removeFromQueue: (index: number) => void;
   removeFromQueueIndices?: (indices: number[]) => void;
   onPlayNextInQueue?: (index: number) => void;
+  onPlayNextQueueIndices?: (indices: number[]) => void;
   isQueueOpen?: boolean;
   onToggleQueue?: () => void;
   onCloseQueue?: () => void;
@@ -266,6 +267,7 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = memo(({
   removeFromQueue,
   removeFromQueueIndices,
   onPlayNextInQueue,
+  onPlayNextQueueIndices,
   isQueueOpen,
   onToggleQueue,
   onCloseQueue,
@@ -1970,6 +1972,7 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = memo(({
             onRemoveFromQueue={removeFromQueue}
             onRemoveSelectedFromQueue={removeFromQueueIndices}
             onPlayNextInQueue={onPlayNextInQueue}
+            onPlayNextQueueIndices={onPlayNextQueueIndices}
             onReorderQueue={handleReorderQueue}
             onClearQueue={handleClearQueue}
             onShuffleQueue={handleShuffleQueue}

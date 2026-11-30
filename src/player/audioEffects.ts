@@ -3,7 +3,15 @@ import type {
   EqualizerSettings,
   ReverbRoom,
   SoundSettings,
-} from '../types';
+} from '../types/index.ts';
+import {
+  buildEqualPowerCurve,
+  clampGain,
+  computeSoundDspTargets,
+  evaluateEnvelopeGain,
+  type GainCurveMode,
+  type GainEnvelope,
+} from './transitions.ts';
 
 /** ۵ باند فرکانسی استاندارد اکولایزر */
 export const EQ_FREQUENCIES = [60, 230, 910, 3600, 14000] as const;
@@ -83,25 +91,33 @@ export const DEFAULT_SOUND_SETTINGS: SoundSettings = {
 interface AttachedDeck {
   source: MediaElementAudioSourceNode;
   deckGain: GainNode;
+  envelope: GainEnvelope;
+}
+
+export interface SetDeckGainOptions {
+  startGain?: number;
+  curve?: GainCurveMode;
 }
 
 /**
  * مدیر افکت‌های صوتی و اکولایزر تحت وب با استفاده از Web Audio API
  * پشتیبانی هم‌زمان از دو دک پخش (برای Crossfade و Gapless)، اکولایزر ۵/۱۰ بانده،
- * نرمال‌سازی صدا، ریورب آکوستیک، صدای سه‌بعدی، بالانس استریو و آنالایزر زنده
+ * نرمال‌سازی صدا با بایپس واقعی، ریورب آکوستیک، صدای سه‌بعدی، مونو متعادل دوکاناله، بالانس استریو و آنالایزر زنده
  */
-class AudioEffectsManager {
+export class AudioEffectsManager {
   private audioCtx: AudioContext | null = null;
   private decks = new Map<HTMLAudioElement, AttachedDeck>();
+  private fallbackGains = new Map<HTMLAudioElement, number>();
+  private fallbackTimers = new Map<HTMLAudioElement, ReturnType<typeof setInterval>>();
 
   private masterBus: GainNode | null = null;
-  private monoRouter: GainNode | null = null;
+  private stereoRouter: GainNode | null = null;
   private preampNode: GainNode | null = null;
   private bassFilter: BiquadFilterNode | null = null;
   private bandFilters5: BiquadFilterNode[] = [];
   private bandFilters10: BiquadFilterNode[] = [];
 
-  // شبکه صدای سه‌بعدی (Mid-Side Stereo Widener)
+  // شبکه ماتریس استریو (هم برای Surround و هم برای جمع متعادل مونو L+R در هر دو کانال)
   private spatialSplitter: ChannelSplitterNode | null = null;
   private spatialMerger: ChannelMergerNode | null = null;
   private lDirectGain: GainNode | null = null;
@@ -117,7 +133,10 @@ class AudioEffectsManager {
   private reverbBuffers = new Map<ReverbRoom, AudioBuffer>();
   private activeReverbRoom: ReverbRoom = 'off';
 
-  // نرمال‌ساز / کمپرسور و بالانس استریو و آنالایزر
+  // باس پس از ریورب + بایپس موازی کمپرسور نرمال‌سازی + بالانس استریو + آنالایزر
+  private postReverbBus: GainNode | null = null;
+  private normBypassGain: GainNode | null = null;
+  private normActiveGain: GainNode | null = null;
   private compressor: DynamicsCompressorNode | null = null;
   private normMakeupGain: GainNode | null = null;
   private balancePanner: StereoPannerNode | null = null;
@@ -129,12 +148,14 @@ class AudioEffectsManager {
   private currentSoundSettings: SoundSettings = { ...DEFAULT_SOUND_SETTINGS };
 
   /** ساخت زنجیره مشترک DSP روی AudioContext */
-  private ensureGraph() {
+  private ensureGraph(): boolean {
     if (this.masterBus && this.audioCtx) return true;
 
-    const AudioContextClass =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const host = globalThis as unknown as {
+      AudioContext?: typeof AudioContext;
+      webkitAudioContext?: typeof AudioContext;
+    };
+    const AudioContextClass = host.AudioContext || host.webkitAudioContext;
     if (!AudioContextClass) return false;
 
     if (!this.audioCtx) {
@@ -143,7 +164,12 @@ class AudioEffectsManager {
     const ctx = this.audioCtx;
 
     this.masterBus = ctx.createGain();
-    this.monoRouter = ctx.createGain();
+    this.stereoRouter = ctx.createGain();
+    // تضمین خروجی دوکاناله واقعی قبل از ChannelSplitter تا حتی ترک‌های تک‌کاناله نیز روی هر دو کانال پخش شوند
+    this.stereoRouter.channelCount = 2;
+    this.stereoRouter.channelCountMode = 'explicit';
+    this.stereoRouter.channelInterpretation = 'speakers';
+
     this.preampNode = ctx.createGain();
 
     this.bassFilter = ctx.createBiquadFilter();
@@ -174,7 +200,7 @@ class AudioEffectsManager {
       return filter;
     });
 
-    // شبکه Mid-Side Stereo Widener
+    // ماتریس استریو
     this.spatialSplitter = ctx.createChannelSplitter(2);
     this.spatialMerger = ctx.createChannelMerger(2);
     this.lDirectGain = ctx.createGain();
@@ -190,7 +216,10 @@ class AudioEffectsManager {
     this.reverbToneFilter.frequency.value = 4800;
     this.convolver = ctx.createConvolver();
 
-    // کمپرسور نرمال‌سازی + بالانس + آنالایزر
+    // نرمال‌ساز با بایپس موازی شفاف + بالانس + آنالایزر
+    this.postReverbBus = ctx.createGain();
+    this.normBypassGain = ctx.createGain();
+    this.normActiveGain = ctx.createGain();
     this.compressor = ctx.createDynamicsCompressor();
     this.normMakeupGain = ctx.createGain();
     this.balancePanner = ctx.createStereoPanner();
@@ -203,10 +232,10 @@ class AudioEffectsManager {
     this.masterVolumeGain = ctx.createGain();
     this.masterVolumeGain.gain.value = this.currentMasterVolume;
 
-    // اتصال زنجیره: masterBus -> monoRouter -> preampNode -> bassFilter -> EQ5 -> EQ10
+    // اتصال زنجیره: masterBus -> stereoRouter -> preampNode -> bassFilter -> EQ5 -> EQ10
     let lastNode: AudioNode = this.masterBus;
-    lastNode.connect(this.monoRouter);
-    lastNode = this.monoRouter;
+    lastNode.connect(this.stereoRouter);
+    lastNode = this.stereoRouter;
 
     lastNode.connect(this.preampNode);
     lastNode = this.preampNode;
@@ -223,7 +252,9 @@ class AudioEffectsManager {
       lastNode = f;
     }
 
-    // Spatial Mid-Side
+    // Spatial / Mono Stereo Matrix:
+    // L_out = lDirectGain * L + rCrossGain * R
+    // R_out = rDirectGain * R + lCrossGain * L
     lastNode.connect(this.spatialSplitter);
     this.spatialSplitter.connect(this.lDirectGain, 0);
     this.spatialSplitter.connect(this.rCrossGain, 1);
@@ -235,17 +266,24 @@ class AudioEffectsManager {
     this.rDirectGain.connect(this.spatialMerger, 0, 1);
     this.lCrossGain.connect(this.spatialMerger, 0, 1);
 
-    // Dry / Wet Reverb
+    // Dry / Wet Reverb -> postReverbBus
     this.spatialMerger.connect(this.dryGain);
     this.spatialMerger.connect(this.convolver);
     this.convolver.connect(this.reverbToneFilter);
     this.reverbToneFilter.connect(this.wetGain);
 
-    this.dryGain.connect(this.compressor);
-    this.wetGain.connect(this.compressor);
+    this.dryGain.connect(this.postReverbBus);
+    this.wetGain.connect(this.postReverbBus);
 
+    // مسیر موازی Normalization vs Clean Bypass
+    this.postReverbBus.connect(this.normBypassGain);
+    this.normBypassGain.connect(this.balancePanner);
+
+    this.postReverbBus.connect(this.compressor);
     this.compressor.connect(this.normMakeupGain);
-    this.normMakeupGain.connect(this.balancePanner);
+    this.normMakeupGain.connect(this.normActiveGain);
+    this.normActiveGain.connect(this.balancePanner);
+
     this.balancePanner.connect(this.analyser);
     this.analyser.connect(this.masterVolumeGain);
     this.masterVolumeGain.connect(ctx.destination);
@@ -270,7 +308,6 @@ class AudioEffectsManager {
       const channelData = impulse.getChannelData(ch);
       for (let i = 0; i < length; i++) {
         const progress = i / length;
-        // کاهش نمایی نرم با شروع ملایم (Pre-delay احساسی)
         const env = Math.pow(1 - progress, decay) * Math.min(1, i / (sampleRate * 0.012));
         channelData[i] = (Math.random() * 2 - 1) * env * 0.55;
       }
@@ -280,6 +317,20 @@ class AudioEffectsManager {
     return impulse;
   }
 
+  private clearFallbackTimer(audio: HTMLAudioElement) {
+    const timer = this.fallbackTimers.get(audio);
+    if (timer !== undefined) {
+      clearInterval(timer);
+      this.fallbackTimers.delete(audio);
+    }
+  }
+
+  private applyFallbackElementGain(audio: HTMLAudioElement, gain: number) {
+    const clamped = clampGain(gain);
+    this.fallbackGains.set(audio, clamped);
+    audio.volume = clampGain(clamped * this.currentMasterVolume);
+  }
+
   /**
    * اتصال یک المان صوتی (دک A یا B) به زنجیره مشترک افکت‌ها
    */
@@ -287,13 +338,25 @@ class AudioEffectsManager {
     if (this.decks.has(audio)) return;
     try {
       if (!this.ensureGraph() || !this.audioCtx || !this.masterBus) return;
+      this.clearFallbackTimer(audio);
       audio.volume = 1;
       const source = this.audioCtx.createMediaElementSource(audio);
       const deckGain = this.audioCtx.createGain();
+      const now = this.audioCtx.currentTime;
       deckGain.gain.value = 1;
       source.connect(deckGain);
       deckGain.connect(this.masterBus);
-      this.decks.set(audio, { source, deckGain });
+      this.decks.set(audio, {
+        source,
+        deckGain,
+        envelope: {
+          startTime: now,
+          duration: 0,
+          startGain: 1,
+          endGain: 1,
+          curve: 'linear',
+        },
+      });
     } catch (err) {
       console.warn('[AudioEffects] اتصال به Web Audio API ناموفق بود:', err);
     }
@@ -306,10 +369,12 @@ class AudioEffectsManager {
   /** تنظیم نرم حجم خروجی اصلی با ضدخش (De-zippering) بدون دستکاری پله‌ای audio.volume */
   public setMasterVolume(volume: number) {
     const clamped = Math.max(0, Math.min(1, Number.isFinite(volume) ? volume : 1));
-    if (Math.abs(clamped - this.currentMasterVolume) < 1e-4 && this.masterVolumeGain) {
-      return;
-    }
     this.currentMasterVolume = clamped;
+    for (const [audio, gain] of this.fallbackGains.entries()) {
+      if (!this.decks.has(audio)) {
+        audio.volume = clampGain(gain * clamped);
+      }
+    }
     if (!this.audioCtx || !this.masterVolumeGain) return;
     const now = this.audioCtx.currentTime;
     this.masterVolumeGain.gain.setTargetAtTime(clamped, now, 0.018);
@@ -326,34 +391,150 @@ class AudioEffectsManager {
     }
   }
 
-  /** لغو رمپ‌های گین قبلی روی یک دک */
+  /** لغو رمپ‌های گین قبلی روی یک دک و تثبیت مقدار لحظه‌ای */
   public cancelDeckFade(audio: HTMLAudioElement) {
+    this.clearFallbackTimer(audio);
     const deck = this.decks.get(audio);
     if (!deck || !this.audioCtx) return;
     const now = this.audioCtx.currentTime;
+    const heldGain = evaluateEnvelopeGain(deck.envelope, now);
     deck.deckGain.gain.cancelScheduledValues(now);
+    deck.deckGain.gain.setValueAtTime(heldGain, now);
+    deck.envelope = {
+      startTime: now,
+      duration: 0,
+      startGain: heldGain,
+      endGain: heldGain,
+      curve: 'linear',
+    };
   }
 
-  /** دریافت گین فعلی یک دک */
+  /** دریافت گین واقعی لحظه‌ای یک دک (با ارزیابی دقیق انولوپ حتی قبل از تیک بعدی رندر Web Audio) */
   public getDeckGainValue(audio: HTMLAudioElement): number {
     const deck = this.decks.get(audio);
-    return deck ? deck.deckGain.gain.value : 1;
+    if (!deck) {
+      return this.fallbackGains.get(audio) ?? clampGain(audio.volume);
+    }
+    if (!this.audioCtx) return deck.envelope.endGain;
+    return evaluateEnvelopeGain(deck.envelope, this.audioCtx.currentTime);
   }
 
-  /** تنظیم یا رمپ نرم گین یک دک (برای Crossfade و جلوگیری کامل از تیک هنگام توقف/شروع) */
-  public setDeckGain(audio: HTMLAudioElement, targetGain: number, rampSeconds: number = 0) {
+  /**
+   * تنظیم یا رمپ نرم گین یک دک (برای Crossfade، Equal-Power و Fade Play/Pause)
+   */
+  public setDeckGain(
+    audio: HTMLAudioElement,
+    targetGain: number,
+    rampSeconds: number = 0,
+    options?: SetDeckGainOptions
+  ) {
+    const clampedTarget = clampGain(targetGain);
+    const duration = Math.max(0, Number.isFinite(rampSeconds) ? rampSeconds : 0);
     const deck = this.decks.get(audio);
-    if (!deck || !this.audioCtx) return;
+
+    if (!deck || !this.audioCtx) {
+      this.clearFallbackTimer(audio);
+      const start =
+        options?.startGain !== undefined
+          ? clampGain(options.startGain)
+          : this.fallbackGains.get(audio) ?? clampGain(audio.volume);
+      if (duration <= 0.01) {
+        this.applyFallbackElementGain(audio, clampedTarget);
+        return;
+      }
+      this.applyFallbackElementGain(audio, start);
+      const startedAt = Date.now();
+      const durMs = duration * 1000;
+      const timer = setInterval(() => {
+        const elapsed = Date.now() - startedAt;
+        const progress = Math.min(1, elapsed / durMs);
+        const curve = options?.curve ?? 'linear';
+        const val = evaluateEnvelopeGain(
+          { startTime: 0, duration: 1, startGain: start, endGain: clampedTarget, curve },
+          progress
+        );
+        this.applyFallbackElementGain(audio, val);
+        if (progress >= 1) {
+          this.clearFallbackTimer(audio);
+        }
+      }, 20);
+      this.fallbackTimers.set(audio, timer);
+      return;
+    }
+
     const now = this.audioCtx.currentTime;
-    const clamped = Math.max(0, Math.min(1, targetGain));
     const param = deck.deckGain.gain;
+    const startGain =
+      options?.startGain !== undefined
+        ? clampGain(options.startGain)
+        : evaluateEnvelopeGain(deck.envelope, now);
+
     param.cancelScheduledValues(now);
-    const current = Math.max(0, Math.min(1, param.value));
-    if (rampSeconds <= 0.004) {
-      param.setValueAtTime(clamped, now);
-    } else {
-      param.setValueAtTime(current, now);
-      param.linearRampToValueAtTime(clamped, now + rampSeconds);
+
+    if (duration <= 0.004) {
+      param.setValueAtTime(clampedTarget, now);
+      deck.envelope = {
+        startTime: now,
+        duration: 0,
+        startGain: clampedTarget,
+        endGain: clampedTarget,
+        curve: 'linear',
+      };
+      return;
+    }
+
+    const curveMode: GainCurveMode = options?.curve ?? 'linear';
+    param.setValueAtTime(startGain, now);
+
+    if (
+      (curveMode === 'equal-power-in' || curveMode === 'equal-power-out') &&
+      typeof param.setValueCurveAtTime === 'function'
+    ) {
+      try {
+        const direction = curveMode === 'equal-power-in' ? 'in' : 'out';
+        const values = buildEqualPowerCurve(startGain, clampedTarget, direction, 64);
+        param.setValueCurveAtTime(values, now, duration);
+        deck.envelope = {
+          startTime: now,
+          duration,
+          startGain,
+          endGain: clampedTarget,
+          curve: curveMode,
+        };
+        return;
+      } catch {
+        // Fallback به رمپ خطی در صورت پشتیبانی‌نشدن یا تداخل تایم در وب‌ویو
+      }
+    }
+
+    param.linearRampToValueAtTime(clampedTarget, now + duration);
+    deck.envelope = {
+      startTime: now,
+      duration,
+      startGain,
+      endGain: clampedTarget,
+      curve: 'linear',
+    };
+  }
+
+  /**
+   * اجرای هم‌زمان Crossfade با منحنی Equal-Power روی دو دک خروجی و ورودی
+   */
+  public crossfadeDecks(
+    outgoing: HTMLAudioElement | null,
+    incoming: HTMLAudioElement | null,
+    durationSeconds: number
+  ) {
+    const dur = Math.max(0.05, Number.isFinite(durationSeconds) ? durationSeconds : 0.4);
+    if (outgoing) {
+      this.setDeckGain(outgoing, 0, dur, { curve: 'equal-power-out' });
+    }
+    if (incoming) {
+      const currentIncoming = this.getDeckGainValue(incoming);
+      this.setDeckGain(incoming, 1, dur, {
+        startGain: currentIncoming < 0.05 ? currentIncoming : 0.0001,
+        curve: 'equal-power-in',
+      });
     }
   }
 
@@ -361,95 +542,66 @@ class AudioEffectsManager {
   private syncGraphValues() {
     if (!this.audioCtx) return;
     const now = this.audioCtx.currentTime;
-    const eq = this.currentEqSettings;
-    const snd = this.currentSoundSettings;
+    const targets = computeSoundDspTargets(this.currentEqSettings, this.currentSoundSettings);
 
-    // 1. مونو / استریو
-    if (this.monoRouter) {
-      if (snd.monoAudio) {
-        this.monoRouter.channelCount = 1;
-        this.monoRouter.channelCountMode = 'explicit';
-        this.monoRouter.channelInterpretation = 'speakers';
-      } else {
-        this.monoRouter.channelCount = 2;
-        this.monoRouter.channelCountMode = 'max';
-        this.monoRouter.channelInterpretation = 'speakers';
-      }
-    }
-
-    // 2. Pre-Amp
+    // 1. Pre-Amp
     if (this.preampNode) {
-      const linear = Math.pow(10, Math.max(-12, Math.min(12, snd.preampDb)) / 20);
-      this.preampNode.gain.setTargetAtTime(linear, now, 0.02);
+      this.preampNode.gain.setTargetAtTime(targets.preampLinear, now, 0.02);
     }
 
-    // 3. Bass Boost & 5-band / 10-band EQ
+    // 2. Bass Boost & 5-band / 10-band EQ
     if (this.bassFilter) {
-      this.bassFilter.gain.setTargetAtTime(eq.enabled ? eq.bassBoost : 0, now, 0.02);
+      this.bassFilter.gain.setTargetAtTime(targets.bassGainDb, now, 0.02);
     }
 
-    const use10 = snd.eqMode === '10band';
     this.bandFilters5.forEach((filter, idx) => {
-      const val = eq.enabled && !use10 ? (eq.bands[idx] ?? 0) : 0;
-      filter.gain.setTargetAtTime(val, now, 0.02);
+      filter.gain.setTargetAtTime(targets.eq5GainsDb[idx] ?? 0, now, 0.02);
     });
     this.bandFilters10.forEach((filter, idx) => {
-      const val = eq.enabled && use10 ? (snd.bands10[idx] ?? 0) : 0;
-      filter.gain.setTargetAtTime(val, now, 0.02);
+      filter.gain.setTargetAtTime(targets.eq10GainsDb[idx] ?? 0, now, 0.02);
     });
 
-    // 4. Spatial Surround (Mid-Side Widener)
+    // 3. Stereo Matrix (Spatial Surround / Balanced Dual-Channel Mono)
     if (
       this.lDirectGain &&
       this.rDirectGain &&
       this.lCrossGain &&
       this.rCrossGain
     ) {
-      const w = snd.monoAudio ? 0 : (Math.max(0, Math.min(100, snd.spatialSurround)) / 100) * 0.45;
-      this.lDirectGain.gain.setTargetAtTime(1 + w, now, 0.025);
-      this.rDirectGain.gain.setTargetAtTime(1 + w, now, 0.025);
-      this.lCrossGain.gain.setTargetAtTime(-w, now, 0.025);
-      this.rCrossGain.gain.setTargetAtTime(-w, now, 0.025);
+      this.lDirectGain.gain.setTargetAtTime(targets.stereoMatrix.lDirect, now, 0.025);
+      this.rDirectGain.gain.setTargetAtTime(targets.stereoMatrix.rDirect, now, 0.025);
+      this.lCrossGain.gain.setTargetAtTime(targets.stereoMatrix.lCross, now, 0.025);
+      this.rCrossGain.gain.setTargetAtTime(targets.stereoMatrix.rCross, now, 0.025);
     }
 
-    // 5. Reverb Room & Mix
+    // 4. Reverb Room & Mix
     if (this.convolver && this.dryGain && this.wetGain && this.reverbToneFilter) {
-      if (snd.reverbRoom !== this.activeReverbRoom) {
-        this.activeReverbRoom = snd.reverbRoom;
-        if (snd.reverbRoom !== 'off') {
-          this.convolver.buffer = this.getImpulseBuffer(snd.reverbRoom);
+      if (this.currentSoundSettings.reverbRoom !== this.activeReverbRoom) {
+        this.activeReverbRoom = this.currentSoundSettings.reverbRoom;
+        if (this.currentSoundSettings.reverbRoom !== 'off') {
+          this.convolver.buffer = this.getImpulseBuffer(this.currentSoundSettings.reverbRoom);
         }
       }
-      const isReverbOn = snd.reverbRoom !== 'off' && snd.reverbMix > 0;
-      const mix = isReverbOn ? Math.max(0, Math.min(1, snd.reverbMix)) : 0;
-      const cutoff =
-        snd.reverbRoom === 'studio' ? 7200 : snd.reverbRoom === 'hall' ? 4600 : 3100;
-      this.reverbToneFilter.frequency.setTargetAtTime(cutoff, now, 0.03);
-      this.dryGain.gain.setTargetAtTime(1 - mix * 0.35, now, 0.025);
-      this.wetGain.gain.setTargetAtTime(mix * 0.72, now, 0.025);
+      this.reverbToneFilter.frequency.setTargetAtTime(targets.reverb.cutoffHz, now, 0.03);
+      this.dryGain.gain.setTargetAtTime(targets.reverb.dryGain, now, 0.025);
+      this.wetGain.gain.setTargetAtTime(targets.reverb.wetGain, now, 0.025);
     }
 
-    // 6. Volume Normalization / Smart Limiter
-    if (this.compressor && this.normMakeupGain) {
-      if (snd.volumeNormalization) {
-        this.compressor.threshold.setTargetAtTime(-22, now, 0.03);
-        this.compressor.knee.setTargetAtTime(24, now, 0.03);
-        this.compressor.ratio.setTargetAtTime(6, now, 0.03);
-        this.compressor.attack.setTargetAtTime(0.005, now, 0.03);
-        this.compressor.release.setTargetAtTime(0.22, now, 0.03);
-        this.normMakeupGain.gain.setTargetAtTime(1.32, now, 0.03);
-      } else {
-        this.compressor.threshold.setTargetAtTime(-1, now, 0.03);
-        this.compressor.knee.setTargetAtTime(4, now, 0.03);
-        this.compressor.ratio.setTargetAtTime(1, now, 0.03);
-        this.normMakeupGain.gain.setTargetAtTime(1, now, 0.03);
-      }
+    // 5. Volume Normalization with True Dry Bypass
+    if (this.compressor && this.normMakeupGain && this.normBypassGain && this.normActiveGain) {
+      this.compressor.threshold.setTargetAtTime(targets.normalization.thresholdDb, now, 0.03);
+      this.compressor.knee.setTargetAtTime(targets.normalization.kneeDb, now, 0.03);
+      this.compressor.ratio.setTargetAtTime(targets.normalization.ratio, now, 0.03);
+      this.compressor.attack.setTargetAtTime(targets.normalization.attackSec, now, 0.03);
+      this.compressor.release.setTargetAtTime(targets.normalization.releaseSec, now, 0.03);
+      this.normMakeupGain.gain.setTargetAtTime(targets.normalization.makeupGain, now, 0.03);
+      this.normBypassGain.gain.setTargetAtTime(targets.normalization.dryBypassGain, now, 0.02);
+      this.normActiveGain.gain.setTargetAtTime(targets.normalization.compressedActiveGain, now, 0.02);
     }
 
-    // 7. Stereo Balance
+    // 6. Stereo Balance
     if (this.balancePanner) {
-      const pan = snd.monoAudio ? 0 : Math.max(-1, Math.min(1, snd.stereoBalance));
-      this.balancePanner.pan.setTargetAtTime(pan, now, 0.02);
+      this.balancePanner.pan.setTargetAtTime(targets.balancePan, now, 0.02);
     }
   }
 

@@ -1,4 +1,4 @@
-import type { Song } from '../types';
+import type { Song } from '../types/index.ts';
 
 interface MediaSessionCallbacks {
   onPlay: () => void;
@@ -6,7 +6,35 @@ interface MediaSessionCallbacks {
   onNext: () => void;
   onPrev: () => void;
   onSeek?: (time: number) => void;
+  onSeekBy?: (deltaSeconds: number) => void;
 }
+
+const DEFAULT_ARTWORK_SIZES = ['96x96', '128x128', '192x192', '256x256', '512x512'] as const;
+
+/**
+ * آماده‌سازی لیست کاور معتبر برای Windows SMTC / MediaSession:
+ * - تشخیص MIME واقعی data URL (مثل image/png یا image/webp)
+ * - جایگزینی کاورهای SVG با آیکون PNG برنامه تا در ویجت مدیای ویندوز بدون خطا نمایش داده شود
+ */
+export const buildMediaSessionArtwork = (cover?: string): MediaImage[] => {
+  const trimmed = (cover || '').trim();
+  const isSvgData = /^data:image\/svg\+xml/i.test(trimmed);
+
+  if (trimmed && !isSvgData) {
+    const mimeMatch = trimmed.match(/^data:(image\/[a-z0-9.+-]+)/i);
+    const mimeType = mimeMatch ? mimeMatch[1].toLowerCase() : 'image/jpeg';
+    return DEFAULT_ARTWORK_SIZES.map((sizes) => ({
+      src: trimmed,
+      sizes,
+      type: mimeType,
+    }));
+  }
+
+  return [
+    { src: '/app-icon.png', sizes: '128x128', type: 'image/png' },
+    { src: '/app-icon.png', sizes: '512x512', type: 'image/png' },
+  ];
+};
 
 /**
  * مدیریت هماهنگی اطلاعات و رویدادهای پخش با Media Session API بومی سیستم‌عامل
@@ -24,6 +52,11 @@ export const syncMediaSession = (
   if (!song) {
     navigator.mediaSession.metadata = null;
     navigator.mediaSession.playbackState = 'none';
+    try {
+      navigator.mediaSession.setPositionState?.();
+    } catch {
+      // ignore unsupported reset
+    }
     return;
   }
 
@@ -31,20 +64,15 @@ export const syncMediaSession = (
     navigator.mediaSession.metadata = new MediaMetadata({
       title: song.name,
       artist: song.artist,
-      album: song.album || 'Library',
-      artwork: [
-        { src: song.cover, sizes: '96x96', type: 'image/jpeg' },
-        { src: song.cover, sizes: '128x128', type: 'image/jpeg' },
-        { src: song.cover, sizes: '192x192', type: 'image/jpeg' },
-        { src: song.cover, sizes: '256x256', type: 'image/jpeg' },
-        { src: song.cover, sizes: '512x512', type: 'image/jpeg' },
-      ],
+      album: song.album || 'Prism Music',
+      artwork: buildMediaSessionArtwork(song.cover),
     });
 
     navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
 
     navigator.mediaSession.setActionHandler('play', () => callbacks.onPlay());
     navigator.mediaSession.setActionHandler('pause', () => callbacks.onPause());
+    navigator.mediaSession.setActionHandler('stop', () => callbacks.onPause());
     navigator.mediaSession.setActionHandler('previoustrack', () => callbacks.onPrev());
     navigator.mediaSession.setActionHandler('nexttrack', () => callbacks.onNext());
 
@@ -53,6 +81,15 @@ export const syncMediaSession = (
         if (details.seekTime !== undefined && callbacks.onSeek) {
           callbacks.onSeek(details.seekTime);
         }
+      });
+    }
+
+    if (callbacks.onSeekBy) {
+      navigator.mediaSession.setActionHandler('seekbackward', (details) => {
+        callbacks.onSeekBy?.(-(details.seekOffset ?? 10));
+      });
+      navigator.mediaSession.setActionHandler('seekforward', (details) => {
+        callbacks.onSeekBy?.(details.seekOffset ?? 10);
       });
     }
   } catch {

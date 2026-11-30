@@ -21,4 +21,14 @@ export const STORAGE_KEYS = {
   linkedFolders: 'linkedFolders',
   skippedFolderPaths: 'skippedFolderPaths',
   sidebarCollapsed: 'appSidebarCollapsed',
+  playlistsViewMode: 'playlistsViewMode',
+  artistsViewMode: 'artistsViewMode',
+  albumsViewMode: 'albumsViewMode',
+  foldersViewMode: 'foldersViewMode',
 } as const;
+
+export type TabViewMode = 'grid' | 'list';
+
+export const isTabViewMode = (value: unknown): value is TabViewMode =>
+  value === 'grid' || value === 'list';
+

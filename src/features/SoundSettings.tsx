@@ -419,23 +419,46 @@ export const SoundSettings: React.FC<SoundSettingsProps> = ({
           >
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '2px' }}>
               {[
-                { id: 'slowed' as const, label: t.presetSlowedReverb || 'Slowed + Reverb' },
-                { id: 'normal' as const, label: t.presetNormalSpeed || 'عادی 1.0x' },
-                { id: 'nightcore' as const, label: t.presetNightcore || 'Nightcore' },
+                {
+                  id: 'slowed' as const,
+                  label: t.presetSlowedReverb || 'Slowed + Reverb',
+                  active:
+                    Math.abs(soundSettings.playbackSpeed - 0.85) < 0.01 &&
+                    !soundSettings.preservePitch &&
+                    soundSettings.reverbRoom === 'hall',
+                },
+                {
+                  id: 'normal' as const,
+                  label: t.presetNormalSpeed || 'عادی 1.0x',
+                  active:
+                    Math.abs(soundSettings.playbackSpeed - 1) < 0.01 &&
+                    soundSettings.preservePitch &&
+                    soundSettings.reverbRoom === 'off',
+                },
+                {
+                  id: 'nightcore' as const,
+                  label: t.presetNightcore || 'Nightcore',
+                  active:
+                    Math.abs(soundSettings.playbackSpeed - 1.25) < 0.01 &&
+                    !soundSettings.preservePitch &&
+                    soundSettings.reverbRoom === 'off',
+                },
               ].map((presetBtn) => (
                 <button
                   key={presetBtn.id}
                   type="button"
+                  aria-pressed={presetBtn.active}
                   onClick={() => applySpeedMood(presetBtn.id)}
                   style={{
                     padding: '5px 11px',
                     borderRadius: '999px',
-                    border: `1px solid ${theme.colors.border}`,
-                    backgroundColor: theme.colors.background,
-                    color: theme.colors.textPrimary,
+                    border: `1px solid ${presetBtn.active ? theme.colors.primary : theme.colors.border}`,
+                    backgroundColor: presetBtn.active ? theme.colors.primary : theme.colors.background,
+                    color: presetBtn.active ? (theme.colors.onPrimary || '#ffffff') : theme.colors.textPrimary,
                     fontSize: '0.75rem',
                     fontWeight: 600,
                     cursor: 'pointer',
+                    transition: 'background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease',
                   }}
                 >
                   {presetBtn.label}

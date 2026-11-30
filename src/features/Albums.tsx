@@ -25,6 +25,8 @@ import {
   computeAnchorMenuPosition,
   type ContextMenuPosition,
 } from '../utils/contextMenu';
+import { usePersistentState } from '../hooks/usePersistentState';
+import { isTabViewMode, STORAGE_KEYS } from '../storage/keys';
 
 interface AlbumsProps {
   songs: Song[];
@@ -97,7 +99,11 @@ export const Albums: React.FC<AlbumsProps> = ({
   const [selectedAlbumKey, setSelectedAlbumKey] = useState<string | null>(() =>
     initialAlbum ? initialAlbum.key : null
   );
-  const [viewMode, setViewMode] = useState<ViewMode>('grid');
+  const [viewMode, setViewMode] = usePersistentState<ViewMode>(
+    STORAGE_KEYS.albumsViewMode,
+    'grid',
+    isTabViewMode
+  );
   const [sortBy, setSortBy] = useState<SortMode>('name');
   const [filterQuery, setFilterQuery] = useState('');
   const [hoveredId, setHoveredId] = useState<string | null>(null);

@@ -47,6 +47,14 @@
         "language": "en-US"
       }
     },
+    "fileAssociations": [
+      {
+        "ext": ["mp3", "m4a", "wav", "flac", "ogg", "aac", "opus", "weba", "wma"],
+        "name": "Prism Music Audio",
+        "description": "Audio File",
+        "role": "Viewer"
+      }
+    ],
     "android": {
       "debugApplicationIdSuffix": ".debug"
     }

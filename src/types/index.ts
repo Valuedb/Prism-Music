@@ -80,6 +80,75 @@ export interface WriteSongTagsResult {
   error?: string;
 }
 
+export interface DesktopMiniPlayerState {
+  song: {
+    id: string;
+    name: string;
+    artist: string;
+    cover: string;
+    isFavorite?: boolean;
+  } | null;
+  isPlaying: boolean;
+  currentTime: number;
+  duration: number;
+  volume: number;
+  maxVolFactor: number;
+  isShuffle: boolean;
+  repeatMode: RepeatMode;
+  theme: {
+    isDark: boolean;
+    direction: 'ltr' | 'rtl';
+    primaryColor: string;
+    textPrimary: string;
+    textSecondary: string;
+    barBackground: string;
+    borderColor: string;
+    fontFamily: string;
+  };
+  labels: {
+    popupView: string;
+    play: string;
+    pause: string;
+    next: string;
+    previous: string;
+    shuffleOn: string;
+    shuffleOff: string;
+    repeatOff: string;
+    repeatAll: string;
+    repeatOne: string;
+    addToFavorites: string;
+    removeFromFavorites: string;
+    mute: string;
+    unmute: string;
+    maxVolume: string;
+    compactMode: string;
+    expandPopup: string;
+    returnToApp: string;
+    close: string;
+    noSongSelected: string;
+  };
+}
+
+export interface DesktopMiniPlayerTick {
+  currentTime: number;
+  duration: number;
+  isPlaying: boolean;
+}
+
+export type DesktopMiniPlayerAction =
+  | { type: 'request-state' }
+  | { type: 'prev' }
+  | { type: 'toggle' }
+  | { type: 'next' }
+  | { type: 'seek'; time: number }
+  | { type: 'volume'; volume: number }
+  | { type: 'toggle-mute' }
+  | { type: 'toggle-shuffle' }
+  | { type: 'toggle-repeat' }
+  | { type: 'toggle-favorite' }
+  | { type: 'expand-main' }
+  | { type: 'close' };
+
 export interface DesktopRuntimeAPI {
   platform: string;
   isDesktop: boolean;
@@ -99,6 +168,19 @@ export interface DesktopRuntimeAPI {
   getDefaultMusicFolder?: () => Promise<{ path: string; name: string } | null>;
   consumePendingOpenFiles?: () => Promise<DesktopPickedFile[]>;
   onOpenFiles?: (callback: (files: DesktopPickedFile[]) => void) => () => void;
+  syncTaskbarPlaybackState?: (hasSong: boolean, isPlaying: boolean) => void;
+  onTaskbarMediaAction?: (callback: (action: 'prev' | 'toggle' | 'next') => void) => () => void;
+  openMiniPlayerWindow?: () => Promise<boolean>;
+  closeMiniPlayerWindow?: () => Promise<void>;
+  resizeMiniPlayerWindow?: (width: number, height: number) => Promise<void>;
+  focusMainWindow?: () => Promise<void>;
+  emitMiniPlayerState?: (state: DesktopMiniPlayerState) => void;
+  emitMiniPlayerTick?: (tick: DesktopMiniPlayerTick) => void;
+  emitMiniPlayerAction?: (action: DesktopMiniPlayerAction) => void;
+  onMiniPlayerState?: (callback: (state: DesktopMiniPlayerState) => void) => () => void;
+  onMiniPlayerTick?: (callback: (tick: DesktopMiniPlayerTick) => void) => () => void;
+  onMiniPlayerAction?: (callback: (action: DesktopMiniPlayerAction) => void) => () => void;
+  onMiniPlayerClosed?: (callback: () => void) => () => void;
 }
 
 declare global {

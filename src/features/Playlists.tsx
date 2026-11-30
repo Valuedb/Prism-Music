@@ -34,6 +34,8 @@ import {
   computeAnchorMenuPosition,
   type ContextMenuPosition,
 } from '../utils/contextMenu';
+import { usePersistentState } from '../hooks/usePersistentState';
+import { isTabViewMode, STORAGE_KEYS } from '../storage/keys';
 
 interface PlaylistsProps {
   playlists: Playlist[];
@@ -1068,7 +1070,11 @@ export const Playlists = ({
     [allSongs]
   );
 
-  const [viewMode, setViewMode] = useState<ViewMode>('grid');
+  const [viewMode, setViewMode] = usePersistentState<ViewMode>(
+    STORAGE_KEYS.playlistsViewMode,
+    'grid',
+    isTabViewMode
+  );
   type PlaylistContextTarget =
     | { kind: 'user'; playlist: Playlist }
     | { kind: 'smart'; key: SmartPlaylistKey; title: string; songs: Song[] };

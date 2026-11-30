@@ -39,6 +39,8 @@ import {
   computeAnchorMenuPosition,
   type ContextMenuPosition,
 } from '../utils/contextMenu';
+import { usePersistentState } from '../hooks/usePersistentState';
+import { isTabViewMode, STORAGE_KEYS } from '../storage/keys';
 
 interface FoldersProps {
   songs: Song[];
@@ -209,7 +211,11 @@ export const Folders: React.FC<FoldersProps> = ({
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(() =>
     initialFolder ? initialFolder.id : null
   );
-  const [viewMode, setViewMode] = useState<ViewMode>('grid');
+  const [viewMode, setViewMode] = usePersistentState<ViewMode>(
+    STORAGE_KEYS.foldersViewMode,
+    'grid',
+    isTabViewMode
+  );
   const [folderQuery, setFolderQuery] = useState('');
   const [locationsExpanded, setLocationsExpanded] = useState(true);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
